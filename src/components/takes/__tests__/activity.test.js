@@ -109,6 +109,22 @@ describe('describeTakeEvent', () => {
     expect(field).toMatchObject({ label: 'Resolves', from: 'Week 3', to: 'End of season' });
   });
 
+  it('names a date or custom milestone on either side of a move', () => {
+    const [field] = describeTakeEvent(
+      event({
+        changes: {
+          milestone: {
+            from: 'date', fromWeek: null, fromDate: '2027-02-07', fromLabel: null,
+            to: 'custom', week: null, date: null, label: 'By 2028'
+          }
+        }
+      }),
+      NAMES
+    ).fields;
+
+    expect(field).toMatchObject({ from: 'By Feb 7, 2027', to: 'By 2028' });
+  });
+
   it('says what grade a take was given', () => {
     const described = describeTakeEvent(
       event({ eventType: 'graded', changes: { status: { from: 'pending', to: 'correct' } } }),

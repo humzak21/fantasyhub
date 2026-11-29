@@ -220,7 +220,7 @@ export const SNAPSHOT_TABLES = [
       ['author', 'TEXT', 'who posted it'],
       ['take', 'TEXT', 'the prediction, in their words'],
       ['stake', 'TEXT', 'what the author and each Hell Nah bet on it, e.g. "$20"; NULL for none'],
-      ['deadline', 'TEXT', "when it is decided: 'week N', 'end of the regular season' or 'end of the season'"],
+      ['deadline', 'TEXT', "when it is decided: 'week N', 'end of the regular season', 'end of the season', an ISO date, or the author's own words (e.g. 'before the next NFL season')"],
       ['status', 'TEXT', "'pending' (not graded), 'correct' (it hit) or 'incorrect' (it missed)"],
       ['posted', 'TEXT', 'ISO date'],
       ['graded', 'TEXT', 'ISO date; NULL while pending']
@@ -564,6 +564,12 @@ export function buildSnapshotTables(sources, { now = new Date() } = {}) {
 
   // -- takes and who took a side ---------------------------------------------------
   const DEADLINES = { end_of_regular_season: 'end of the regular season', end_of_season: 'end of the season' };
+  const takeDeadline = (t) => {
+    if (t.targetType === 'week') return `week ${t.targetWeek}`;
+    if (t.targetType === 'date') return t.targetDate ?? null;
+    if (t.targetType === 'custom') return t.targetLabel?.trim() || null;
+    return DEADLINES[t.targetType] ?? t.targetType ?? null;
+  };
   const day = (ts) => (ts ? String(ts).slice(0, 10) : null);
   const takeRows = [];
   for (const t of takes) {
@@ -576,7 +582,7 @@ export function buildSnapshotTables(sources, { now = new Date() } = {}) {
       author,
       take: t.body ?? '',
       stake: t.wager?.trim() || null,
-      deadline: t.targetType === 'week' ? `week ${t.targetWeek}` : DEADLINES[t.targetType] ?? t.targetType ?? null,
+      deadline: takeDeadline(t),
       status: t.status ?? 'pending',
       posted: day(t.createdAt),
       graded: t.status && t.status !== 'pending' ? day(t.resolvedAt) : null

@@ -11,14 +11,15 @@
  * what keeps "fixed a typo" from also quietly re-grading the take.
  */
 
-import { milestoneKey, parseMilestoneValue } from './milestones.js';
+import { milestoneFormFromTake, milestoneFromForm } from './milestones.js';
 
-/** The form's shape. Strings throughout, because they feed controlled inputs. */
+/** The form's shape. Strings throughout, because they feed controlled inputs;
+ *  `milestone` is `MilestoneField`'s `{ choice, date, label }`. */
 export function draftFromTake(take) {
   return {
     body: take?.body ?? '',
     wager: take?.wager ?? '',
-    milestone: take ? milestoneKey(take) : '',
+    milestone: milestoneFormFromTake(take),
     status: take?.status ?? 'pending',
     userId: take?.userId ?? ''
   };
@@ -31,13 +32,16 @@ const normalizeWager = (wager) => {
 };
 
 /**
- * The patch a save sends: `{ body?, wager?, targetType?, targetWeek?, status?,
- * userId? }`, holding only the fields that differ from the take.
+ * The patch a save sends: `{ body?, wager?, targetType?, targetWeek?,
+ * targetDate?, targetLabel?, status?, userId? }`, holding only the fields that
+ * differ from the take.
  *
- * The milestone travels as a pair or not at all — `takes_target_week_check` is
- * a biconditional, so a type without its week (or a week without its type) is
- * rejected. An empty object means nothing changed, and the caller should not
- * write.
+ * The milestone travels as all four columns or not at all — each target check
+ * is a biconditional, so a type without its week, date or label (or one of
+ * those without its type) is rejected. A milestone the form cannot describe yet
+ * (a date not picked, a blank label) is left out of the patch, and
+ * `draftMilestoneError` says why. An empty object means nothing changed, and
+ * the caller should not write.
  */
 export function buildAdminTakePatch(take, draft) {
   const patch = {};
@@ -48,10 +52,15 @@ export function buildAdminTakePatch(take, draft) {
   const wager = normalizeWager(draft.wager);
   if (wager !== (take.wager ?? null)) patch.wager = wager;
 
-  const { targetType, targetWeek } = parseMilestoneValue(draft.milestone);
-  if (targetType !== take.targetType || (targetWeek ?? null) !== (take.targetWeek ?? null)) {
-    patch.targetType = targetType;
-    patch.targetWeek = targetWeek;
+  const milestone = milestoneFromForm(draft.milestone);
+  if (
+    !milestone.error &&
+    (milestone.targetType !== take.targetType ||
+    milestone.targetWeek !== (take.targetWeek ?? null) ||
+    milestone.targetDate !== (take.targetDate ?? null) ||
+    milestone.targetLabel !== (take.targetLabel ?? null))
+  ) {
+    Object.assign(patch, milestone);
   }
 
   if (draft.status !== take.status) patch.status = draft.status;
@@ -59,4 +68,10 @@ export function buildAdminTakePatch(take, draft) {
   if (draft.userId && draft.userId !== take.userId) patch.userId = draft.userId;
 
   return patch;
+}
+
+/** Why the draft's milestone cannot be saved, or null. A date not picked yet or
+ *  a blank label is not a change to send; the editor says this instead. */
+export function draftMilestoneError(draft) {
+  return milestoneFromForm(draft?.milestone).error ?? null;
 }

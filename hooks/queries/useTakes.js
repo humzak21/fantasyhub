@@ -145,8 +145,16 @@ export function useTakesMutations(seasonId) {
 
   return {
     createTake: useMutation({
-      mutationFn: ({ body, targetType, targetWeek, wager }) =>
-        db().takes.createTake({ seasonId, body, targetType, targetWeek, wager }),
+      mutationFn: ({ body, targetType, targetWeek, targetDate, targetLabel, wager }) =>
+        db().takes.createTake({
+          seasonId,
+          body,
+          targetType,
+          targetWeek,
+          targetDate,
+          targetLabel,
+          wager
+        }),
       onSuccess: invalidate
     }),
     updateTake: useMutation({

@@ -55,7 +55,7 @@ export async function getLeagueSnapshotSources(ctx, { now = new Date() } = {}) {
     all(ctx, 'td_parlay_picks', 'id, season_id, week, user_id, player_id, player_name_raw, scored_td', ['id'], 'parlay picks'),
     // Takes are members-only, and so is the chat: the service role reads them
     // past RLS, and the snapshot is served to approved members alone.
-    all(ctx, 'takes', 'id, season_id, user_id, body, wager, target_type, target_week, status, created_at, resolved_at', ['id'], 'takes'),
+    all(ctx, 'takes', 'id, season_id, user_id, body, wager, target_type, target_week, target_date, target_label, status, created_at, resolved_at', ['id'], 'takes'),
     all(ctx, 'take_participants', 'id, take_id, user_id, side, wager', ['id'], 'take reactions')
   ]);
 

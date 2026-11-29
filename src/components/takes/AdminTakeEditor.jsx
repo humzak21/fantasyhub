@@ -11,15 +11,18 @@ import {
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
-import { buildAdminTakePatch, draftFromTake } from './adminEdit.js';
+import { buildAdminTakePatch, draftFromTake, draftMilestoneError } from './adminEdit.js';
 import {
   MAX_BODY,
   MAX_WAGER,
   STATUS_LABEL,
+  TARGET_CUSTOM,
+  TARGET_DATE,
   milestoneKey,
   milestoneLabel,
   milestoneOptions
 } from './milestones.js';
+import { MilestoneField } from './MilestoneField.jsx';
 
 const FieldLabel = ({ htmlFor, children }) => (
   <label htmlFor={htmlFor} className="mb-1 block text-[13px] font-medium text-muted-foreground">
@@ -55,6 +58,7 @@ export function AdminTakeEditor({
 
   const patch = buildAdminTakePatch(take, draft);
   const dirty = Object.keys(patch).length > 0;
+  const milestoneError = draftMilestoneError(draft);
 
   // The take's own milestone and author are always selectable, even when the
   // calendar or the member list does not cover them — a Select whose value has
@@ -62,7 +66,8 @@ export function AdminTakeEditor({
   const milestones = useMemo(() => {
     const options = milestoneOptions(seasonConfig);
     const current = milestoneKey(take);
-    return options.some((option) => option.value === current)
+    const custom = take.targetType === TARGET_DATE || take.targetType === TARGET_CUSTOM;
+    return custom || options.some((option) => option.value === current)
       ? options
       : [{ value: current, label: milestoneLabel(take, seasonConfig) }, ...options];
   }, [seasonConfig, take]);
@@ -86,6 +91,10 @@ export function AdminTakeEditor({
 
     if (!draft.body.trim()) {
       setError('A take needs something to say.');
+      return;
+    }
+    if (milestoneError) {
+      setError(milestoneError);
       return;
     }
     if (!dirty) return;
@@ -166,18 +175,12 @@ export function AdminTakeEditor({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <FieldLabel htmlFor="admin-take-milestone">Resolves</FieldLabel>
-          <Select value={draft.milestone} onValueChange={set('milestone')}>
-            <SelectTrigger id="admin-take-milestone">
-              <SelectValue placeholder="When does this settle?" />
-            </SelectTrigger>
-            <SelectContent>
-              {milestones.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MilestoneField
+            id="admin-take-milestone"
+            value={draft.milestone}
+            onChange={set('milestone')}
+            options={milestones}
+          />
         </div>
 
         <div>
@@ -203,7 +206,7 @@ export function AdminTakeEditor({
         <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!dirty || saving}>
+        <Button type="submit" size="sm" disabled={(!dirty && !milestoneError) || saving}>
           {saving ? 'Saving…' : 'Save changes'}
         </Button>
       </div>
