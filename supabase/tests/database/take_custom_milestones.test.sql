@@ -14,7 +14,13 @@ create extension if not exists pgtap with schema extensions;
 select plan(12);
 
 insert into auth.users (id, email)
-values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'author@example.com');
+values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin@example.com'),
+       ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'author@example.com');
+
+-- aaaa is the admin: a league_admins row, not an email claim.
+insert into public.league_admins (user_id)
+values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+on conflict (user_id) do nothing;
 
 insert into public.member_approvals (user_id, status)
 values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'approved')
@@ -86,11 +92,16 @@ select is(
     where take_id = '33333333-3333-4333-8333-333333333333' and event_type = 'posted'),
   'Before the next NFL season', 'the log records the words a take was posted with');
 
--- The admin path (can_write_league() as postgres) may move the milestone, and
--- the log keeps both sides.
+-- The admin may move the milestone, and the log keeps both sides.
+set local request.jwt.claims to
+  '{"role":"authenticated","sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}';
+set local role authenticated;
+
 update public.takes
 set target_type = 'custom', target_date = null, target_label = 'By the draft'
 where id = '22222222-2222-4222-8222-222222222222';
+
+reset role;
 
 select is(
   (select changes -> 'milestone' ->> 'fromDate' || ' -> ' || (changes -> 'milestone' ->> 'label')
