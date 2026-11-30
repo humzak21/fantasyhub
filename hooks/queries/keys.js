@@ -350,6 +350,16 @@ export const qk = {
   nflSchedule: {
     all: ['nflSchedule'],
     season: (seasonYear) => ['nflSchedule', seasonYear]
+  },
+
+  /**
+   * The league chat's one settings row (`league_chat_settings`): the Claude
+   * model every member's chat asks. Read by the chat window and the admin's
+   * setting; the admin's save invalidates it.
+   */
+  leagueChat: {
+    all: ['leagueChat'],
+    settings: () => ['leagueChat', 'settings']
   }
 };
 

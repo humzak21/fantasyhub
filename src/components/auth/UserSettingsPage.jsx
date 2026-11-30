@@ -12,11 +12,12 @@ import { Label } from '../ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Badge } from '../ui/badge'
-import { User, Save, CheckCircle, AlertCircle, Settings as SettingsIcon, Database, Download, Wrench, AlertTriangle, ShieldCheck, UserCheck, KeyRound, Workflow, Crown, Link2, Repeat2 } from 'lucide-react'
+import { User, Save, CheckCircle, AlertCircle, Settings as SettingsIcon, Database, Download, Wrench, AlertTriangle, ShieldCheck, UserCheck, KeyRound, Workflow, Crown, Link2, Repeat2, MessagesSquare } from 'lucide-react'
 import SeasonManager from '../admin/SeasonManager.jsx'
 import LeagueRolesManager from '../admin/LeagueRolesManager.jsx'
 import LeagueAdminsManager from '../admin/LeagueAdminsManager.jsx'
 import AutosubSettings from '../admin/AutosubSettings.jsx'
+import LeagueChatSettings from '../admin/LeagueChatSettings.jsx'
 import FranchiseAccountsManager from '../admin/FranchiseAccountsManager.jsx'
 import MemberApprovalsManager from '../admin/MemberApprovalsManager.jsx'
 import AutomationsDashboard, { ColourKey } from '../admin/AutomationsDashboard.jsx'
@@ -275,6 +276,15 @@ export const UserSettingsPage = () => {
                     </Button>
 
                     <Button
+                      variant={activeSettingsTab === 'league-chat' ? 'default' : 'ghost'}
+                      className="w-full justify-start"
+                      onClick={() => setActiveSettingsTab('league-chat')}
+                    >
+                      <MessagesSquare className="mr-2 h-4 w-4" />
+                      League chat
+                    </Button>
+
+                    <Button
                       variant={activeSettingsTab === 'franchises' ? 'default' : 'ghost'}
                       className="w-full justify-start"
                       onClick={() => setActiveSettingsTab('franchises')}
@@ -517,6 +527,13 @@ export const UserSettingsPage = () => {
                 `seasons` is `is_admin()`-write. */}
             {activeSettingsTab === 'autosubs' && isAdmin && (
               <AutosubSettings />
+            )}
+
+            {/* Which Claude model the league chat asks, for everyone.
+                `isAdmin` is the affordance; `league_chat_settings` is
+                `is_admin()`-write. */}
+            {activeSettingsTab === 'league-chat' && isAdmin && (
+              <LeagueChatSettings />
             )}
 
             {/* Who the admins are. `isAdmin` is the affordance; the boundary

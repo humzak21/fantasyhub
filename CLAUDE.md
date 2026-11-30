@@ -3707,16 +3707,49 @@ like a right "8-2", so a sentence that cannot be checked is never shown.
   builds it with sql.js and uploads it, with the sql.js wasm that wrote it, to
   the private `league-chat` bucket, as a non-fatal step of the daily refresh
   and the weekly sync. About 3 MB.
+- **The wasm is stored under its version, `sql-wasm-<version>.wasm`, and the
+  function loads the one matching `SQL_JS_VERSION`.** sql.js's JS can load only
+  its own release's wasm. On 2026-11-02 Dependabot moved `package.json` to
+  1.15.2 while the function imported 1.14.2; from the next daily refresh the
+  bucket held the new wasm and every question crashed the function with a
+  `LinkError` and a bare 503, logged nowhere, until 2026-11-30. A test
+  (`services/__tests__/leagueChatModels.test.js`) holds the function's import
+  and `SQL_JS_VERSION` to `package.json`, so a bump fails CI until the
+  function is bumped too, and a versioned file means the deployed function
+  keeps finding its own wasm until it is redeployed. `sql-wasm.wasm`, the old
+  single name, is no longer written; it holds 1.15.2, and the function falls
+  back to it when its versioned file is missing. The snapshot file itself is
+  readable by any release.
 - **Model-written SQL never reaches Postgres.** The edge function loads the
   file into memory with sql.js and runs queries there, so a query can neither
   change anything nor read anything the site does not already show members.
   `runQuery` also refuses anything but one SELECT (a confused model, not a
   security boundary) and caps the rows returned.
-- **The loop is `services/leagueAgent.js`, pure and tested with scripted
-  replies against a real snapshot.** The model replies with JSON, `{"sql"}` or
-  `{"answer"}`, up to `MAX_QUERIES` (4) queries, and sees each result
-  (`describeResult`). Follow-ups work: the browser sends the last
-  `HISTORY_TURNS` turns.
+- **Two engines, Claude by default** (`services/leagueChatModels.js`, since
+  2026-11-30). The chat window's Model picker chooses Claude or Gemma per
+  member (`engine`, a preference in this browser like the voice); which Claude
+  model answers is the league's, one row in `league_chat_settings`
+  (`claude_model`, default `claude-sonnet-5-5`), which an admin changes in
+  **Settings → League chat** from `CLAUDE_MODELS`
+  (`20261130120000_league_chat_claude.sql`; public read, `is_admin()` update of
+  that column only, stamped with who). The function reads the row on every
+  question and resolves anything not on the list to the default.
+- **The loops are `services/leagueAgent.js`, pure and tested with scripted
+  replies against a real snapshot.** Both run up to `MAX_QUERIES` (10)
+  queries and share the prompt (`buildSystemParts`), `describeResult` and
+  `verifyAnswer`. Gemma (`answerQuestion`) replies with JSON, `{"sql"}` or
+  `{"answer"}`. Claude (`answerWithClaude`) calls one strict `run_sql` tool,
+  several at once if it likes, with adaptive thinking at effort `medium`; a call
+  past the cap comes back as an error result rather than the tool being taken
+  away, so the tool list never changes. The system prompt is two blocks: the
+  voice, rules and schema with a cache breakpoint, then who is asking; top-level
+  `cache_control` caches the growing conversation. A safety decline says so
+  (`REFUSED_TEXT`), and the five models with server-side fallback send
+  `fallbacks: "default"` through `client.beta.messages`. The function starts no
+  model call after 110 seconds, to stay inside Supabase's wall-clock limit, and
+  answers with what the queries found. Follow-ups work: the browser sends the
+  last `HISTORY_TURNS` turns.
+  `services/__tests__/leagueAgentClaude.test.js` holds the Claude loop.
 - **`verifyAnswer` is the truth rule.** Every number in the answer (digits or
   words) must be a value in a result, a number inside one, a row count, or in
   the question, allowing rounding; a sum or difference of two numbers the
@@ -3767,27 +3800,33 @@ like a right "8-2", so a sentence that cannot be checked is never shown.
   live "Sai has the worst record, 25 wins and 44 losses" fails that. The one
   exception is a turn whose queries found no rows, where there is nothing to
   cite and saying so is the answer.
-- **The model is configuration, not code.** `openAiCompatibleModel` talks to
-  any OpenAI-compatible endpoint; `league-chat` reads `LLM_BASE_URL`,
-  `LLM_API_KEY` and `LLM_MODEL` from its secrets. Unset, the chat replies that
-  it is not switched on (`kind: 'off'`): an open question has no answer
-  without a model. Choosing a provider is a cost decision, so ask before
+- **Each engine is switched on by its secrets.** Claude needs
+  `ANTHROPIC_API_KEY` (`@anthropic-ai/sdk`, pinned in the function's import).
+  Gemma's `openAiCompatibleModel` talks to any OpenAI-compatible endpoint
+  through `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`. An engine without its
+  secrets replies that it is not switched on (`kind: 'off'`): an open question
+  has no answer without a model. Choosing a provider is a cost decision, so ask before
   setting one. **Models that think before answering (Gemma 4, Qwen 3) are
   told not to** (`modelRequestOptions`, `chat_template_kwargs.enable_thinking:
   false`): the thinking is billed as output and ate Gemma 4's whole token
   budget on its first health check, leaving an empty reply. `LLM_THINKING=on`
   turns it back on. Every question's prompt and completion tokens are logged
-  in `chat_log`, which is what a model comparison's cost is read from.
+  in `chat_log`, which is what a model comparison's cost is read from; for
+  Claude, `prompt_tokens` is the uncached input and `cache_read_tokens` /
+  `cache_write_tokens` are the rest, and `model` names the model that answered.
 - **`supabase/functions/league-chat`** checks the session with
   `auth.getUser` (hence `verify_jwt = false`), lets in approved members and
   admins only (the `is_approved_member()` rule), enforces `CHAT_DAILY_LIMIT`
   (30) per member per UTC day by counting `chat_log`, caches the snapshot for
   ten minutes per warm instance, and logs every question with its queries,
   drafts and why a draft failed. It reads with `SB_SECRET_KEY` and is deployed
-  by hand (`supabase functions deploy league-chat`). **A GET is its health
-  check**: which settings it can see (present or not, never values), whether
-  the snapshot is in the bucket, and one tiny model call, remembered for ten
-  minutes so the endpoint cannot spend the model's allowance. It is how to
+  by hand (`supabase functions deploy league-chat --no-verify-jwt`). **A GET
+  is its health check**: which settings it can see (present or not, never
+  values), whether the snapshot opens (the sql.js reader actually loading it,
+  which is what the November outage broke), the Claude model and a
+  `models.retrieve` of it (no tokens spent), and one tiny Gemma call. Both
+  model checks are remembered for ten minutes so the endpoint cannot spend the
+  model's allowance. It is how to
   check the secrets after setting them. Anyone can call it, so a failure is
   said in fixed words (`describeModelFailure`, keyed on the HTTP status) and
   the error's text, which is the provider's response body, goes to the
