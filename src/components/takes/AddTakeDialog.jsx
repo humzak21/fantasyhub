@@ -9,31 +9,28 @@ import {
   DialogTitle,
   DialogDescription
 } from '../ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '../ui/select';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
+import { MilestoneField } from './MilestoneField.jsx';
 import {
   MAX_BODY,
   MAX_WAGER,
   TARGET_END_OF_SEASON,
   TARGET_WEEK,
-  milestoneKey,
-  milestoneOptions,
-  parseMilestoneValue
+  localIsoDate,
+  milestoneFormFromTake,
+  milestoneFromForm,
+  milestoneOptions
 } from './milestones.js';
 
 /**
  * Post a take, or reword one.
  *
- * Milestones are `Select` values in `milestoneKey` form — weeks are `week:N`,
- * so one string carries both the type and the week and the Select stays flat.
+ * Milestones are `MilestoneField`'s `{ choice, date, label }`: a fixed
+ * milestone is a `Select` value in `milestoneKey` form (weeks are `week:N`, so
+ * one string carries both the type and the week), and "Pick a date…" or
+ * "Something else…" opens a date picker or a text box beneath it.
  *
  * Edit mode leaves the milestone control mounted but disabled. That is not a
  * courtesy: `takes_guard_author_update` rejects an UPDATE that moves the
@@ -54,7 +51,9 @@ export function AddTakeDialog({
 
   const [body, setBody] = useState('');
   const [wager, setWager] = useState('');
-  const [milestone, setMilestone] = useState(TARGET_END_OF_SEASON);
+  const [milestone, setMilestone] = useState(() =>
+    milestoneFormFromTake({ targetType: TARGET_END_OF_SEASON })
+  );
   const [error, setError] = useState(null);
 
   // Seed on open, not on mount: the dialog stays mounted between openings, so
@@ -71,17 +70,20 @@ export function AddTakeDialog({
     setWager(take?.wager ?? '');
 
     if (take) {
-      setMilestone(milestoneKey(take));
+      setMilestone(milestoneFormFromTake(take));
     } else {
       setMilestone(
-        defaultWeek
-          ? milestoneKey({ targetType: TARGET_WEEK, targetWeek: defaultWeek })
-          : TARGET_END_OF_SEASON
+        milestoneFormFromTake(
+          defaultWeek
+            ? { targetType: TARGET_WEEK, targetWeek: defaultWeek }
+            : { targetType: TARGET_END_OF_SEASON }
+        )
       );
     }
   }, [open, take, defaultWeek]);
 
   const remaining = MAX_BODY - body.length;
+  const today = localIsoDate();
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -102,13 +104,21 @@ export function AddTakeDialog({
       return;
     }
 
+    // An edit cannot move the milestone, so only a new take is checked: a
+    // date take whose day has since passed is still a take about that day.
+    const resolved = isEdit ? null : milestoneFromForm(milestone, { notBefore: today });
+    if (resolved?.error) {
+      setError(resolved.error);
+      return;
+    }
+
     setError(null);
 
     try {
       await onSubmit({
         body: trimmed,
         wager: trimmedWager || null,
-        ...parseMilestoneValue(milestone)
+        ...resolved
       });
       onOpenChange(false);
     } catch (submitError) {
@@ -171,22 +181,18 @@ export function AddTakeDialog({
               <label htmlFor="take-milestone" className="mb-1 block text-sm font-medium">
                 Resolves
               </label>
-              <Select value={milestone} onValueChange={setMilestone} disabled={isEdit}>
-                <SelectTrigger id="take-milestone">
-                  <SelectValue placeholder="When does this settle?" />
-                </SelectTrigger>
-                <SelectContent>
-                  {milestoneOptions(seasonConfig).map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <MilestoneField
+                id="take-milestone"
+                value={milestone}
+                onChange={setMilestone}
+                options={milestoneOptions(seasonConfig)}
+                disabled={isEdit}
+                minDate={isEdit ? undefined : today}
+              />
               <p className="mt-1 text-xs text-muted-foreground">
                 {isEdit
                   ? 'A take cannot be moved to a different milestone once posted.'
-                  : 'The board is sorted by this, so takes come due in order.'}
+                  : 'Pick a week, a date, or say it in your own words. The board is sorted by this, so takes come due in order.'}
               </p>
             </div>
 

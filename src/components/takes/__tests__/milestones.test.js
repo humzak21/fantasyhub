@@ -37,8 +37,12 @@ import {
   isFadeWindowOpen,
   canRespondToStake,
   openBackerStakes,
+  milestoneFormFromTake,
+  milestoneFromForm,
+  milestoneKey,
   milestoneLabel,
   milestoneSortKey,
+  weekOfDate,
   stakeRequestsFor,
   stakeStatus
 } from '../milestones.js';
@@ -128,6 +132,119 @@ describe('groupByMilestone', () => {
 
   it('has nothing to show for an empty board', () => {
     expect(groupByMilestone([], CONFIG)).toEqual([]);
+  });
+});
+
+/** The same season, with a week 1 to count dates from: Tuesday 8 September
+ *  2026, so week 12 runs Tue 24 Nov to Mon 30 Nov and week 17 ends 4 Jan. */
+const DATED = { ...CONFIG, startDate: '2026-09-08', timeZone: 'America/New_York' };
+const dated = (targetDate) => take({ targetType: 'date', targetWeek: null, targetDate });
+const worded = (targetLabel) => take({ targetType: 'custom', targetWeek: null, targetLabel });
+
+describe('date and custom milestones', () => {
+  it('finds the fantasy week a day falls in', () => {
+    expect(weekOfDate('2026-09-08', DATED)).toBe(1);
+    expect(weekOfDate('2026-11-26', DATED)).toBe(12);
+    expect(weekOfDate('2026-11-30', DATED)).toBe(12);
+    expect(weekOfDate('2026-12-01', DATED)).toBe(13);
+    expect(weekOfDate('2026-08-01', DATED)).toBe(0);
+    expect(weekOfDate('2027-02-07', DATED)).toBe(18);
+    expect(weekOfDate('2026-11-26', CONFIG)).toBeNull();
+  });
+
+  it('sorts a date in the season just ahead of the week it falls in', () => {
+    const thanksgiving = milestoneSortKey(dated('2026-11-26'), DATED);
+
+    expect(thanksgiving).toBeGreaterThan(milestoneSortKey(take({ targetWeek: 11 }), DATED));
+    expect(thanksgiving).toBeLessThan(milestoneSortKey(take({ targetWeek: 12 }), DATED));
+    expect(milestoneSortKey(dated('2026-08-01'), DATED)).toBeLessThan(1);
+  });
+
+  it('sorts a date after the season beyond its end, in date order, and words last', () => {
+    const endOfSeason = milestoneSortKey(take({ targetType: 'end_of_season', targetWeek: null }));
+    const superBowl = milestoneSortKey(dated('2027-02-07'), DATED);
+    const draft = milestoneSortKey(dated('2027-04-22'), DATED);
+    const custom = milestoneSortKey(worded('Before the next NFL season'), DATED);
+
+    expect(superBowl).toBeGreaterThan(endOfSeason);
+    expect(draft).toBeGreaterThan(superBowl);
+    expect(custom).toBeGreaterThan(draft);
+    expect(custom).toBeLessThan(milestoneSortKey(take({ targetType: 'vibes' })));
+    // Without a start date there is no week to place a date in, so it still
+    // sorts by date, after the season.
+    expect(milestoneSortKey(dated('2026-11-26'), CONFIG)).toBeGreaterThan(endOfSeason);
+  });
+
+  it('names a date without letting a time zone move it a day, and words as written', () => {
+    expect(milestoneLabel(dated('2027-02-07'), CONFIG)).toBe('By Feb 7, 2027');
+    expect(milestoneLabel(worded('  Before the next NFL season '), CONFIG)).toBe(
+      'Before the next NFL season'
+    );
+  });
+
+  it('groups the same date together, and the same words whatever their case', () => {
+    const board = [
+      worded('By 2028'),
+      dated('2027-02-07'),
+      take({ targetWeek: 3 }),
+      worded('by 2028'),
+      dated('2027-02-07')
+    ];
+    const sections = groupByMilestone(board, DATED);
+
+    expect(sections.map((section) => section.label)).toEqual(['Week 3', 'By Feb 7, 2027', 'By 2028']);
+    expect(sections.map((section) => section.takes.length)).toEqual([1, 2, 2]);
+    expect(milestoneKey(worded('By 2028'))).toBe(milestoneKey(worded(' by 2028')));
+  });
+});
+
+describe('milestoneFromForm', () => {
+  const form = (choice, extra = {}) => ({ choice, date: '', label: '', ...extra });
+
+  it('reads a fixed milestone as its four columns', () => {
+    expect(milestoneFromForm(form('week:4'))).toEqual({
+      targetType: 'week',
+      targetWeek: 4,
+      targetDate: null,
+      targetLabel: null
+    });
+    expect(milestoneFromForm(form('end_of_season'))).toMatchObject({
+      targetType: 'end_of_season',
+      targetWeek: null
+    });
+  });
+
+  it('needs a real date, and refuses one already gone when asked to', () => {
+    expect(milestoneFromForm(form('date'))).toEqual({ error: expect.stringMatching(/date/i) });
+    expect(milestoneFromForm(form('date', { date: '2027-02-30' })).error).toBeTruthy();
+    expect(milestoneFromForm(form('date', { date: '2026-11-01' }), { notBefore: '2026-11-29' }).error)
+      .toMatch(/passed/);
+    expect(milestoneFromForm(form('date', { date: '2026-11-29' }), { notBefore: '2026-11-29' }))
+      .toEqual({ targetType: 'date', targetWeek: null, targetDate: '2026-11-29', targetLabel: null });
+  });
+
+  it('trims the author\'s words and holds them to 80 characters', () => {
+    expect(milestoneFromForm(form('custom', { label: '  By 2028 ' }))).toEqual({
+      targetType: 'custom',
+      targetWeek: null,
+      targetDate: null,
+      targetLabel: 'By 2028'
+    });
+    expect(milestoneFromForm(form('custom', { label: '   ' })).error).toBeTruthy();
+    expect(milestoneFromForm(form('custom', { label: 'x'.repeat(81) })).error).toMatch(/80/);
+    expect(milestoneFromForm(form('')).error).toBeTruthy();
+  });
+
+  it('round-trips every kind of take through the form', () => {
+    for (const subject of [
+      take({ targetWeek: 3 }),
+      take({ targetType: 'end_of_season', targetWeek: null }),
+      dated('2027-02-07'),
+      worded('By 2028')
+    ]) {
+      const back = milestoneFromForm(milestoneFormFromTake(subject));
+      expect(milestoneKey(back)).toBe(milestoneKey(subject));
+    }
   });
 });
 

@@ -162,7 +162,7 @@ export function TakesManager({ season, loading }) {
     setComposerOpen(true);
   };
 
-  const handleSubmit = async ({ body, targetType, targetWeek, wager }) => {
+  const handleSubmit = async ({ body, wager, ...milestone }) => {
     if (editingTake) {
       // The milestone is deliberately not sent: `takes_guard_author_update`
       // rejects a move, and the composer disables the control to match.
@@ -170,7 +170,7 @@ export function TakesManager({ season, loading }) {
       setEditingId(null);
       return;
     }
-    await createTake.mutateAsync({ body, targetType, targetWeek, wager });
+    await createTake.mutateAsync({ body, wager, ...milestone });
   };
 
   const handleDelete = async (take) => {

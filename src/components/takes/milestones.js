@@ -17,12 +17,24 @@
  */
 
 import { formatDateTime } from '../../lib/utils';
-import { listWeeks } from '../../../utils/seasonConfig.js';
+import {
+  deriveWeekStart,
+  listWeeks,
+  zonedWallClockToInstant
+} from '../../../utils/seasonConfig.js';
 import { getWeekLabel } from '../../../utils/weekLabelUtils.js';
 
 export const TARGET_WEEK = 'week';
 export const TARGET_END_OF_REGULAR_SEASON = 'end_of_regular_season';
 export const TARGET_END_OF_SEASON = 'end_of_season';
+/** A calendar day the author picks: `target_date`. */
+export const TARGET_DATE = 'date';
+/** A milestone in the author's own words — "Before the next NFL season", "By
+ *  2028": `target_label`. Nothing says when it arrives, so it sorts last. */
+export const TARGET_CUSTOM = 'custom';
+
+/** Mirrors `takes_target_label_check`. A milestone is a phrase, not a take. */
+export const MAX_TARGET_LABEL = 80;
 
 /** Mirrors `takes_body_check`. */
 export const MAX_BODY = 500;
@@ -55,17 +67,85 @@ export const EDIT_WINDOW_MS = 72 * 60 * 60 * 1000;
  */
 export const FADE_WINDOW_MS = 72 * 60 * 60 * 1000;
 
+const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Where custom milestones sit: after every date, before "Unscheduled". */
+const CUSTOM_SORT_KEY = Number.MAX_SAFE_INTEGER - 1;
+
+/** `YYYY-MM-DD`, and a real day of the calendar. */
+export function isIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+/**
+ * Which fantasy week a calendar day falls in, by the season's own rollover
+ * (midnight in its time zone). 0 for a day before week 1, `weekCount + 1` for
+ * one after the season, null without a start date to count from.
+ */
+export function weekOfDate(isoDate, config) {
+  if (!config?.startDate || !isIsoDate(isoDate)) return null;
+
+  const start = deriveWeekStart(config, 1).getTime();
+  const day = zonedWallClockToInstant(isoDate, '00:00', config.timeZone ?? 'America/New_York');
+  const elapsed = day.getTime() - start;
+  if (elapsed < 0) return 0;
+
+  const week = Math.floor(elapsed / MS_PER_WEEK) + 1;
+  const count = config.weekCount ?? 0;
+  return week > count ? count + 1 : week;
+}
+
+/** Days since 1970-01-01, the order of dates past the season's end. */
+function epochDay(isoDate) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return Date.UTC(year, month - 1, day) / MS_PER_DAY;
+}
+
 /**
  * Sort position. Weeks sort by their own number; the two terminal milestones
  * sit beyond any possible week, in the order they actually arrive. The gap
  * between them is deliberate — a future kickoff-timed take needs somewhere to
  * land between "week 14" and "end of the regular season".
+ *
+ * A date inside the season sorts half a week before the week it falls in: a
+ * Thursday in week 12 comes due before week 12's games are done. A date before
+ * the season sorts first, and one after it beyond the end of the season, in
+ * date order. A custom milestone carries no date at all, so it sorts after
+ * every one that does.
  */
-export function milestoneSortKey(take) {
+export function milestoneSortKey(take, config = null) {
   if (take?.targetType === TARGET_WEEK) return take.targetWeek ?? 0;
   if (take?.targetType === TARGET_END_OF_REGULAR_SEASON) return 900;
   if (take?.targetType === TARGET_END_OF_SEASON) return 1000;
+  if (take?.targetType === TARGET_DATE && isIsoDate(take.targetDate)) {
+    const week = weekOfDate(take.targetDate, config);
+    if (week === 0) return 0.5;
+    if (week !== null && week <= (config?.weekCount ?? 0)) return week - 0.5;
+    return 1001 + epochDay(take.targetDate);
+  }
+  if (take?.targetType === TARGET_CUSTOM) return CUSTOM_SORT_KEY;
   return Number.MAX_SAFE_INTEGER;
+}
+
+/** "Dec 25, 2026". A `date` column is a calendar day, not an instant, so it is
+ *  read and written in UTC: no viewer's zone may move it a day. */
+export function formatTargetDate(isoDate) {
+  if (!isIsoDate(isoDate)) return null;
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 /**
@@ -78,6 +158,13 @@ export function milestoneSortKey(take) {
 export function milestoneLabel(take, config = null) {
   if (take?.targetType === TARGET_END_OF_REGULAR_SEASON) return 'End of regular season';
   if (take?.targetType === TARGET_END_OF_SEASON) return 'End of season';
+  if (take?.targetType === TARGET_DATE) {
+    const date = formatTargetDate(take.targetDate);
+    return date ? `By ${date}` : 'Unscheduled';
+  }
+  if (take?.targetType === TARGET_CUSTOM) {
+    return take.targetLabel?.trim() || 'Unscheduled';
+  }
 
   if (take?.targetType === TARGET_WEEK) {
     return getWeekLabel(take.targetWeek, config?.regularSeasonWeeks, config?.weekCount);
@@ -86,21 +173,34 @@ export function milestoneLabel(take, config = null) {
   return 'Unscheduled';
 }
 
-/** A stable identity for a milestone, so two takes about week 3 group together. */
+/**
+ * A stable identity for a milestone, so two takes about week 3 group together
+ * — and two takes due Dec 25, or two "Before the next NFL season"s, whatever
+ * case they were typed in.
+ */
 export function milestoneKey(take) {
-  return take?.targetType === TARGET_WEEK
-    ? `week:${take.targetWeek}`
-    : String(take?.targetType ?? 'unknown');
+  if (take?.targetType === TARGET_WEEK) return `week:${take.targetWeek}`;
+  if (take?.targetType === TARGET_DATE) return `date:${take.targetDate}`;
+  if (take?.targetType === TARGET_CUSTOM) {
+    return `custom:${(take.targetLabel ?? '').trim().toLowerCase()}`;
+  }
+  return String(take?.targetType ?? 'unknown');
 }
 
-/** The inverse of `milestoneKey`, for a `Select` whose values are those keys:
- *  `week:3` → `{ targetType: 'week', targetWeek: 3 }`, and a terminal milestone
- *  carries no week. */
+/** The inverse of `milestoneKey` for the fixed options, the values of the
+ *  milestone `Select`: `week:3` → `{ targetType: 'week', targetWeek: 3 }`, and a
+ *  terminal milestone carries no week. Every milestone column comes back, so a
+ *  patch built from it clears whichever one the take used to carry. */
 export function parseMilestoneValue(value) {
+  const empty = { targetWeek: null, targetDate: null, targetLabel: null };
   if (typeof value === 'string' && value.startsWith(`${TARGET_WEEK}:`)) {
-    return { targetType: TARGET_WEEK, targetWeek: Number(value.slice(TARGET_WEEK.length + 1)) };
+    return {
+      ...empty,
+      targetType: TARGET_WEEK,
+      targetWeek: Number(value.slice(TARGET_WEEK.length + 1))
+    };
   }
-  return { targetType: value, targetWeek: null };
+  return { ...empty, targetType: value };
 }
 
 /**
@@ -120,6 +220,67 @@ export function milestoneOptions(config = null) {
 }
 
 /**
+ * The two `Select` choices that open an input of their own rather than naming
+ * a milestone: a date picker, and a box for the author's own words. Their
+ * values are the bare target types, which no fixed option uses.
+ */
+export const CUSTOM_MILESTONE_CHOICES = [
+  { value: TARGET_DATE, label: 'Pick a date…' },
+  { value: TARGET_CUSTOM, label: 'Something else…' }
+];
+
+/**
+ * The milestone control's state for a take: which choice the `Select` shows,
+ * and what the date and text inputs hold. Strings throughout, for controlled
+ * inputs.
+ */
+export function milestoneFormFromTake(take) {
+  if (take?.targetType === TARGET_DATE) {
+    return { choice: TARGET_DATE, date: take.targetDate ?? '', label: '' };
+  }
+  if (take?.targetType === TARGET_CUSTOM) {
+    return { choice: TARGET_CUSTOM, date: '', label: take.targetLabel ?? '' };
+  }
+  return { choice: take ? milestoneKey(take) : '', date: '', label: '' };
+}
+
+/**
+ * The milestone the form describes, as the four columns a write sends —
+ * `{ targetType, targetWeek, targetDate, targetLabel }`, exactly one of the last
+ * three set — or `{ error }` saying what is missing.
+ *
+ * `notBefore` (`YYYY-MM-DD`) refuses a date already gone: a new take about a
+ * day that has passed is a result, not a prediction. The admin's editor passes
+ * none, because correcting an old take is the admin's job.
+ */
+export function milestoneFromForm({ choice, date, label } = {}, { notBefore = null } = {}) {
+  if (choice === TARGET_DATE) {
+    if (!isIsoDate(date)) return { error: 'Pick the date this take resolves on.' };
+    if (notBefore && date < notBefore) return { error: 'Pick a date that has not passed yet.' };
+    return { targetType: TARGET_DATE, targetWeek: null, targetDate: date, targetLabel: null };
+  }
+
+  if (choice === TARGET_CUSTOM) {
+    const trimmed = (label ?? '').trim();
+    if (!trimmed) return { error: 'Say when this take resolves.' };
+    if (trimmed.length > MAX_TARGET_LABEL) {
+      return { error: `Keep the milestone under ${MAX_TARGET_LABEL} characters.` };
+    }
+    return { targetType: TARGET_CUSTOM, targetWeek: null, targetDate: null, targetLabel: trimmed };
+  }
+
+  if (!choice) return { error: 'Pick when this take resolves.' };
+  return parseMilestoneValue(choice);
+}
+
+/** Today's calendar day where the viewer is, as `YYYY-MM-DD` — the floor for a
+ *  new date take. */
+export function localIsoDate(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/**
  * The board, in resolve order.
  *
  * Returns `[{ key, label, sortKey, takes }]`. Takes keep the order they came in
@@ -135,7 +296,7 @@ export function groupByMilestone(takes = [], config = null) {
       sections.set(key, {
         key,
         label: milestoneLabel(take, config),
-        sortKey: milestoneSortKey(take),
+        sortKey: milestoneSortKey(take, config),
         takes: []
       });
     }

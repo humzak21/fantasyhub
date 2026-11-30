@@ -1019,6 +1019,33 @@ over a league-sized board, so a future `nfl_game` take can sort by kickoff
 without a generated column to migrate — which is also why
 `takes_target_type_check` is named and DO-guarded.
 
+**A take can resolve on a date, or at a milestone in the author's own words**
+(`20261129120000_takes_custom_milestones.sql`). Besides a week and the season's
+two ends, `target_type` takes `date` (`target_date`, a calendar day) and
+`custom` (`target_label`, "Before the next NFL season", trimmed, 1-80
+characters). Each milestone column is set exactly when its type is chosen,
+three biconditional checks, so a patch moves all four columns together
+(`milestoneFromForm` builds them, `milestoneColumns` in `services/db/takes.js`
+sends them).
+
+- **`MilestoneField` is the one control**, in the composer and the admin's
+  editor: the `Select`, led by "Pick a date…" and "Something else…", which open
+  a date picker or a text box under it. Its state is `{ choice, date, label }`
+  (`milestoneFormFromTake`).
+- **A date sorts by the week it falls in**, half a week ahead of that week's
+  takes (`weekOfDate`, the season's own rollover); after the season it sorts
+  past "End of season" by date. Words carry no date, so they sort last. Two takes
+  with the same words, in any case, share a section.
+- **A `date` column is a day, not an instant**: `formatTargetDate` reads it in
+  UTC so no viewer's zone moves it. A new take refuses a day already gone (the
+  picker's `min` and `notBefore`); the admin's editor does not.
+- **The milestone stays the author's to set once**: `takes_guard_author_update`
+  and the log's member-edit predicate both list the two new columns, and
+  `changes.milestone` carries `date`/`fromDate` and `label`/`fromLabel`.
+  `supabase/tests/database/take_custom_milestones.test.sql` holds it.
+- **Apply the migration before the bundle**: posting a custom take writes the
+  new columns.
+
 **Takes are members-only, and that is enforced in both halves.** The board
 shipped public-read and was closed in `20260831140000_takes_members_only.sql`;
 `Members read takes` / `Members read take_participants` are

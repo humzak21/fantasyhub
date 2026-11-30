@@ -27,7 +27,44 @@ const log = createLogger('db:takes');
 /** The columns a caller may set when posting. Everything else is defaulted or
  *  stamped by a trigger — `user_id` in particular, which `set_user_id()` fills
  *  from `auth.uid()` so a client cannot post as somebody else. */
-const TARGET_TYPES = ['week', 'end_of_regular_season', 'end_of_season'];
+const TARGET_TYPES = ['week', 'end_of_regular_season', 'end_of_season', 'date', 'custom'];
+
+/** Mirrors `takes_target_label_check`. */
+const MAX_TARGET_LABEL = 80;
+
+/**
+ * The four milestone columns for a target, exactly one of week, date and label
+ * set — the shape `takes_target_week_check`, `takes_target_date_check` and
+ * `takes_target_label_check` each demand of their own column. Throws on a
+ * target that is missing the value its type needs, so the caller hears it as a
+ * sentence rather than as a constraint name.
+ */
+function milestoneColumns({ targetType, targetWeek = null, targetDate = null, targetLabel = null }) {
+  if (!TARGET_TYPES.includes(targetType)) {
+    throw new Error(`Unknown take milestone: ${targetType}`);
+  }
+
+  const columns = { targetType, targetWeek: null, targetDate: null, targetLabel: null };
+
+  if (targetType === 'week') {
+    if (!(Number.isInteger(targetWeek) && targetWeek > 0)) throw new Error('A week take needs a week');
+    columns.targetWeek = targetWeek;
+  } else if (targetType === 'date') {
+    if (typeof targetDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      throw new Error('A date take needs a date');
+    }
+    columns.targetDate = targetDate;
+  } else if (targetType === 'custom') {
+    const label = typeof targetLabel === 'string' ? targetLabel.trim() : '';
+    if (!label) throw new Error('Say when this take resolves');
+    if (label.length > MAX_TARGET_LABEL) {
+      throw new Error(`Keep the milestone under ${MAX_TARGET_LABEL} characters`);
+    }
+    columns.targetLabel = label;
+  }
+
+  return columns;
+}
 
 /**
  * A stake is optional, and "not set" has exactly one spelling: NULL.
@@ -89,30 +126,28 @@ export async function getTakesForSeason(ctx, seasonId) {
  *
  * `user_id` is deliberately absent from the payload: the column defaults to
  * `auth.uid()` and `set_takes_user_id` fills it if that default is bypassed, so
- * there is no value here for a caller to get wrong. `targetWeek` is sent as an
- * explicit null for the two terminal milestones rather than omitted — the
- * biconditional CHECK reads the same either way, but an explicit null says the
- * absence is meant.
+ * there is no value here for a caller to get wrong. Every milestone column is
+ * sent, the ones the target does not use as explicit nulls rather than
+ * omitted — the biconditional CHECKs read the same either way, but an explicit
+ * null says the absence is meant.
  */
 export async function createTake(ctx, {
   seasonId,
   body,
   targetType,
   targetWeek = null,
+  targetDate = null,
+  targetLabel = null,
   wager = null
 }) {
   try {
     if (!seasonId) throw new Error('A take needs a season');
     if (!body?.trim()) throw new Error('A take needs something to say');
-    if (!TARGET_TYPES.includes(targetType)) {
-      throw new Error(`Unknown take milestone: ${targetType}`);
-    }
 
     const payload = formatForDatabase({
       seasonId,
       body: body.trim(),
-      targetType,
-      targetWeek: targetType === 'week' ? targetWeek : null,
+      ...milestoneColumns({ targetType, targetWeek, targetDate, targetLabel }),
       wager: normalizeWager(wager)
     });
 
@@ -409,8 +444,8 @@ export async function reopenTake(ctx, takeId) {
  *
  * The grade carries its resolution columns with it, the same pairing as
  * `resolveTake` / `reopenTake`, because `takes_resolution_check` refuses a
- * status without them. The milestone travels as a type and a week together
- * for `takes_target_week_check`.
+ * status without them. The milestone travels as all four of its columns
+ * together, for the three biconditional target checks.
  */
 export async function adminUpdateTake(ctx, { takeId, patch = {} }) {
   try {
@@ -428,15 +463,7 @@ export async function adminUpdateTake(ctx, { takeId, patch = {} }) {
     }
 
     if (Object.hasOwn(patch, 'targetType')) {
-      if (!TARGET_TYPES.includes(patch.targetType)) {
-        throw new Error(`Unknown take milestone: ${patch.targetType}`);
-      }
-      const isWeek = patch.targetType === 'week';
-      if (isWeek && !(Number.isInteger(patch.targetWeek) && patch.targetWeek > 0)) {
-        throw new Error('A week take needs a week');
-      }
-      update.targetType = patch.targetType;
-      update.targetWeek = isWeek ? patch.targetWeek : null;
+      Object.assign(update, milestoneColumns(patch));
     }
 
     if (Object.hasOwn(patch, 'userId')) {

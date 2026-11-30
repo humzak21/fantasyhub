@@ -123,6 +123,8 @@ describe('createTake', () => {
       body: 'Nobody goes 14-0',
       target_type: 'week',
       target_week: 3,
+      target_date: null,
+      target_label: null,
       // Optional, and "none" has one spelling. An empty string would be a
       // second way to say the same thing, and takes_wager_check refuses it.
       wager: null
@@ -146,6 +148,57 @@ describe('createTake', () => {
     // A stray week on an end-of-season take violates takes_target_week_check;
     // dropping it here means the caller cannot pass one through by accident.
     expect(call.payload.target_week).toBeNull();
+  });
+
+  it('sends a date take with its date, and every other milestone column null', async () => {
+    const ctx = makeCtx({ 'takes.insert': () => [takeRow] }, { session });
+
+    await createTake(ctx, {
+      seasonId: SEASON_ID,
+      body: 'Somebody trades a first by the deadline',
+      targetType: 'date',
+      targetDate: '2026-12-02',
+      targetWeek: 9,
+      targetLabel: 'stray'
+    });
+
+    const [call] = ctx.client.callsFor('takes', 'insert');
+    expect(call.payload).toMatchObject({
+      target_type: 'date',
+      target_week: null,
+      target_date: '2026-12-02',
+      target_label: null
+    });
+  });
+
+  it('trims a custom milestone and refuses a blank or overlong one', async () => {
+    const ctx = makeCtx({ 'takes.insert': () => [takeRow] }, { session });
+
+    await createTake(ctx, {
+      seasonId: SEASON_ID,
+      body: 'Jits wins a title',
+      targetType: 'custom',
+      targetLabel: '  By 2028  '
+    });
+
+    const [call] = ctx.client.callsFor('takes', 'insert');
+    expect(call.payload).toMatchObject({
+      target_type: 'custom',
+      target_week: null,
+      target_date: null,
+      target_label: 'By 2028'
+    });
+
+    await expect(
+      createTake(ctx, { seasonId: SEASON_ID, body: 'x', targetType: 'custom', targetLabel: '  ' })
+    ).rejects.toThrow(/resolves/i);
+    await expect(
+      createTake(ctx, { seasonId: SEASON_ID, body: 'x', targetType: 'custom', targetLabel: 'x'.repeat(81) })
+    ).rejects.toThrow(/80/);
+    await expect(
+      createTake(ctx, { seasonId: SEASON_ID, body: 'x', targetType: 'date', targetDate: 'soon' })
+    ).rejects.toThrow(/date/i);
+    expect(ctx.client.callsFor('takes', 'insert')).toHaveLength(1);
   });
 
   it('trims the stake, and stores a blank one as null', async () => {
@@ -385,7 +438,7 @@ describe('adminUpdateTake', () => {
     expect(call.filters.id).toBe(TAKE_ID);
   });
 
-  it('moves a milestone as a pair, and drops a stray week on a terminal one', async () => {
+  it('moves a milestone as all four columns, and drops a stray week on a terminal one', async () => {
     const ctx = makeCtx({ 'takes.update': () => [takeRow] }, { session });
 
     await adminUpdateTake(ctx, {
@@ -394,7 +447,29 @@ describe('adminUpdateTake', () => {
     });
 
     const [call] = ctx.client.callsFor('takes', 'update');
-    expect(call.payload).toEqual({ target_type: 'end_of_season', target_week: null });
+    expect(call.payload).toEqual({
+      target_type: 'end_of_season',
+      target_week: null,
+      target_date: null,
+      target_label: null
+    });
+  });
+
+  it('moves a take to a custom milestone, clearing its week', async () => {
+    const ctx = makeCtx({ 'takes.update': () => [takeRow] }, { session });
+
+    await adminUpdateTake(ctx, {
+      takeId: TAKE_ID,
+      patch: { targetType: 'custom', targetWeek: null, targetDate: null, targetLabel: 'Before the next NFL season' }
+    });
+
+    const [call] = ctx.client.callsFor('takes', 'update');
+    expect(call.payload).toEqual({
+      target_type: 'custom',
+      target_week: null,
+      target_date: null,
+      target_label: 'Before the next NFL season'
+    });
   });
 
   it('grades with all three resolution columns, and reopens by nulling them', async () => {

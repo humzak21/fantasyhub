@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { buildAdminTakePatch, draftFromTake } from '../adminEdit.js';
+import { buildAdminTakePatch, draftFromTake, draftMilestoneError } from '../adminEdit.js';
 import { milestoneKey, milestoneOptions, parseMilestoneValue } from '../milestones.js';
 
 const TAKE = {
@@ -40,12 +40,42 @@ describe('buildAdminTakePatch', () => {
     expect(edit(graded, { status: 'incorrect' })).toEqual({ status: 'incorrect' });
   });
 
-  it('moves the milestone as a type and a week together', () => {
-    expect(edit(TAKE, { milestone: 'end_of_season' })).toEqual({
-      targetType: 'end_of_season',
-      targetWeek: null
+  const choose = (choice, extra = {}) => ({ milestone: { choice, date: '', label: '', ...extra } });
+  const CLEAR = { targetWeek: null, targetDate: null, targetLabel: null };
+
+  it('moves the milestone as all four columns together', () => {
+    expect(edit(TAKE, choose('end_of_season'))).toEqual({ ...CLEAR, targetType: 'end_of_season' });
+    expect(edit(TAKE, choose('week:4'))).toEqual({ ...CLEAR, targetType: 'week', targetWeek: 4 });
+  });
+
+  it('moves a take to a date or to the admin\'s own words', () => {
+    expect(edit(TAKE, choose('date', { date: '2027-02-07' }))).toEqual({
+      ...CLEAR,
+      targetType: 'date',
+      targetDate: '2027-02-07'
     });
-    expect(edit(TAKE, { milestone: 'week:4' })).toEqual({ targetType: 'week', targetWeek: 4 });
+    expect(edit(TAKE, choose('custom', { label: ' By 2028 ' }))).toEqual({
+      ...CLEAR,
+      targetType: 'custom',
+      targetLabel: 'By 2028'
+    });
+  });
+
+  it('sends nothing for a custom milestone that did not move', () => {
+    const dated = { ...TAKE, targetType: 'date', targetWeek: null, targetDate: '2027-02-07' };
+    const worded = { ...TAKE, targetType: 'custom', targetWeek: null, targetLabel: 'By 2028' };
+
+    expect(edit(dated, {})).toEqual({});
+    expect(edit(worded, {})).toEqual({});
+    expect(edit(worded, { body: 'b' })).toEqual({ body: 'b' });
+  });
+
+  it('holds back a milestone that is not filled in, and says why', () => {
+    const draft = { ...draftFromTake(TAKE), ...choose('date') };
+
+    expect(buildAdminTakePatch(TAKE, draft)).toEqual({});
+    expect(draftMilestoneError(draft)).toMatch(/date/i);
+    expect(draftMilestoneError(draftFromTake(TAKE))).toBeNull();
   });
 
   it('treats whitespace as no change, and a blank stake as none', () => {

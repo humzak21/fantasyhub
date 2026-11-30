@@ -32,12 +32,29 @@ const NO_STAKE = 'No stake';
 /** Who an admin act is attributed to. */
 export const ADMIN_ACTOR_NAME = 'Admin';
 
-/** `changes.milestone` carries the target type and week on either side; both
- *  go back through `milestoneLabel` so the log and the board agree that week 16
- *  is called "Semifinals". */
-function milestoneText(targetType, targetWeek, config) {
+/** `changes.milestone` carries the target type and its week, date or label on
+ *  either side (`fromWeek`/`week`, `fromDate`/`date`, `fromLabel`/`label`);
+ *  both go back through `milestoneLabel` so the log and the board agree that
+ *  week 16 is called "Semifinals". */
+function milestoneText(milestone, side, config) {
+  const targetType = side === 'from' ? milestone?.from : milestone?.to;
   if (!targetType) return null;
-  return milestoneLabel({ targetType, targetWeek }, config);
+  return milestoneLabel(
+    side === 'from'
+      ? {
+          targetType,
+          targetWeek: milestone.fromWeek,
+          targetDate: milestone.fromDate,
+          targetLabel: milestone.fromLabel
+        }
+      : {
+          targetType,
+          targetWeek: milestone.week,
+          targetDate: milestone.date,
+          targetLabel: milestone.label
+        },
+    config
+  );
 }
 
 function wagerText(value) {
@@ -84,8 +101,8 @@ function editedFields(changes, config, nameOf) {
     fields.push({
       key: 'milestone',
       label: 'Resolves',
-      from: milestoneText(changes.milestone.from, changes.milestone.fromWeek, config),
-      to: milestoneText(changes.milestone.to, changes.milestone.week, config),
+      from: milestoneText(changes.milestone, 'from', config),
+      to: milestoneText(changes.milestone, 'to', config),
       multiline: false
     });
   }
@@ -159,7 +176,7 @@ export function describeTakeEvent(event, { actorName, subjectName, nameOf, seaso
                 key: 'milestone',
                 label: 'Resolves',
                 from: null,
-                to: milestoneText(changes.milestone.to, changes.milestone.week, seasonConfig),
+                to: milestoneText(changes.milestone, 'to', seasonConfig),
                 multiline: false
               }
             ].filter(Boolean),

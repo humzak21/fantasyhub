@@ -2598,6 +2598,8 @@ export type Database = {
           resolved_by: string | null
           season_id: string
           status: string
+          target_date: string | null
+          target_label: string | null
           target_type: string
           target_week: number | null
           updated_at: string | null
@@ -2613,6 +2615,8 @@ export type Database = {
           resolved_by?: string | null
           season_id: string
           status?: string
+          target_date: string | null
+          target_label: string | null
           target_type: string
           target_week?: number | null
           updated_at?: string | null
@@ -2628,6 +2632,8 @@ export type Database = {
           resolved_by?: string | null
           season_id?: string
           status?: string
+          target_date?: string | null
+          target_label?: string | null
           target_type?: string
           target_week?: number | null
           updated_at?: string | null
