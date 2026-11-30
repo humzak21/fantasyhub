@@ -1,6 +1,13 @@
 // The league chat (JITS-42): an approved member asks anything about the
 // league, and a model answers by querying a snapshot of the league's history.
 //
+// Two engines (services/leagueChatModels.js). Claude is the default: the
+// model is `league_chat_settings.claude_model`, one setting for the whole
+// league that an admin changes in Settings → League chat, and Claude looks
+// things up through a `run_sql` tool (answerWithClaude). Gemma is the model the
+// chat ran on before, behind the LLM_* secrets, and a member can switch their
+// own chat to it; it replies with JSON (answerQuestion).
+//
 // This file is the I/O around services/leagueAgent.js, where the decisions
 // live and are unit-tested in Node: the prompt, the query loop, and the check
 // that refuses any number or member the queries did not return. Here: who is
@@ -14,21 +21,42 @@
 //
 // Deploy (one-time, from a machine linked to the project):
 //   supabase secrets set SB_SECRET_KEY=<an sb_secret_… key>
-//   supabase secrets set LLM_BASE_URL=… LLM_API_KEY=… LLM_MODEL=…
-//   supabase functions deploy league-chat
-// Without the LLM_* secrets the chat says it is not switched on: there is no
-// way to answer an open question without a model. After setting them, a GET
-// to the function is the check (see `health` below).
+//   supabase secrets set ANTHROPIC_API_KEY=…                  (Claude)
+//   supabase secrets set LLM_BASE_URL=… LLM_API_KEY=… LLM_MODEL=…   (Gemma)
+//   supabase functions deploy league-chat --no-verify-jwt
+// An engine without its secrets says it is not switched on: there is no way
+// to answer an open question without a model. After setting them, a GET to the
+// function is the check (see `health` below).
+//
+// The sql.js JS here and the wasm it loads must be the same release, or the
+// wasm refuses to link (2026-11: Dependabot moved the build script to 1.15.2
+// while this said 1.14.2, and every question crashed the function). So the
+// build script uploads the wasm under its version, `sql-wasm-<version>.wasm`,
+// this loads the one matching SQL_JS_VERSION, and a test holds SQL_JS_VERSION
+// to package.json. The snapshot file itself is readable by any release.
 // `verify_jwt = false` in config.toml: the gateway's legacy JWT check does not
 // apply to the new API keys, so the caller's session is checked here instead,
 // with auth.getUser.
 
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient } from 'npm:@supabase/supabase-js@2.115.0';
-import initSqlJs from 'npm:sql.js@1.14.2';
+import initSqlJs from 'npm:sql.js@1.15.2';
 
-import { answerQuestion, describeModelFailure, modelRequestOptions, openAiCompatibleModel } from '../../../services/leagueAgent.js';
+import {
+  answerQuestion,
+  answerWithClaude,
+  claudeRequestExtras,
+  describeModelFailure,
+  modelRequestOptions,
+  openAiCompatibleModel
+} from '../../../services/leagueAgent.js';
+import { claudeModelSupportsFallback, ENGINES, resolveClaudeModel, resolveEngine } from '../../../services/leagueChatModels.js';
 import { runQuery } from '../../../services/leagueSnapshot.js';
 import { ownerKey } from '../../../utils/ownerAliases.js';
+
+// Must equal the version in the import above; services/__tests__ checks both
+// against package.json.
+export const SQL_JS_VERSION = '1.15.2';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -44,6 +72,18 @@ const DAILY_LIMIT = Number(Deno.env.get('CHAT_DAILY_LIMIT') ?? 30);
 const MAX_QUESTION = 300;
 const SNAPSHOT_TTL_MS = 10 * 60 * 1000;
 const BUCKET = 'league-chat';
+const WASM_PATH = `sql-wasm-${SQL_JS_VERSION}.wasm`;
+// Before the build script versioned the wasm it wrote this one name.
+const LEGACY_WASM_PATH = 'sql-wasm.wasm';
+
+// Supabase stops a request at its wall-clock limit; the loop starts no new
+// model call after this, and answers with whatever the queries found.
+const ANSWER_BUDGET_MS = 110 * 1000;
+
+// Claude, if the key is set. One client per instance; a request's model comes
+// from the settings row.
+const anthropicKey = Deno.env.get('ANTHROPIC_API_KEY');
+const anthropic = anthropicKey ? new Anthropic({ apiKey: anthropicKey, timeout: 60 * 1000, maxRetries: 1 }) : null;
 
 // The model, if one is configured. `connect` makes a client for one request,
 // so each question's token counts are its own. LLM_THINKING=on lets a model
@@ -56,7 +96,7 @@ const llm = Deno.env.get('LLM_BASE_URL') && Deno.env.get('LLM_API_KEY') && Deno.
       apiKey: Deno.env.get('LLM_API_KEY')!,
       model: Deno.env.get('LLM_MODEL')!,
       extraBody: modelRequestOptions(Deno.env.get('LLM_MODEL'), { thinking: Deno.env.get('LLM_THINKING') === 'on' }),
-      ...options
+      ...(options as any)
     })
   }
   : null;
@@ -65,14 +105,17 @@ const llm = Deno.env.get('LLM_BASE_URL') && Deno.env.get('LLM_API_KEY') && Deno.
 let SQL: any = null;
 let cached: { db: any; loadedAt: number } | null = null;
 
+async function loadReader(bucket: any) {
+  let { data: wasm, error } = await bucket.download(WASM_PATH);
+  if (error) ({ data: wasm, error } = await bucket.download(LEGACY_WASM_PATH));
+  if (error) throw new Error(`snapshot reader missing: ${error.message}`);
+  return initSqlJs({ wasmBinary: new Uint8Array(await wasm.arrayBuffer()) });
+}
+
 async function openSnapshot(supabase: any) {
   if (cached && Date.now() - cached.loadedAt < SNAPSHOT_TTL_MS) return cached.db;
   const bucket = supabase.storage.from(BUCKET);
-  if (!SQL) {
-    const { data: wasm, error } = await bucket.download('sql-wasm.wasm');
-    if (error) throw new Error(`snapshot reader missing: ${error.message}`);
-    SQL = await initSqlJs({ wasmBinary: new Uint8Array(await wasm.arrayBuffer()) });
-  }
+  if (!SQL) SQL = await loadReader(bucket);
   const { data: file, error } = await bucket.download('league.sqlite');
   if (error) throw new Error(`snapshot missing: ${error.message}`);
   const db = new SQL.Database(new Uint8Array(await file.arrayBuffer()));
@@ -101,7 +144,7 @@ const one = (db: any, sql: string, params: unknown[] = []) => {
 const HEALTH_TTL_MS = 10 * 60 * 1000;
 let lastPing: { at: number; result: Record<string, unknown> } | null = null;
 
-async function pingModel() {
+async function pingGemma() {
   if (!llm) return { ok: false, error: 'LLM_BASE_URL, LLM_API_KEY and LLM_MODEL are not all set' };
   if (lastPing && Date.now() - lastPing.at < HEALTH_TTL_MS) return { ...lastPing.result, cached: true };
   const started = Date.now();
@@ -119,25 +162,67 @@ async function pingModel() {
   return result;
 }
 
-async function health() {
-  const settings = Object.fromEntries(
-    ['SB_SECRET_KEY', 'LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'].map((name) => [name, Boolean(Deno.env.get(name))])
-  );
-  let snapshot: Record<string, unknown> = { ok: false, error: 'SB_SECRET_KEY is not set' };
-  if (serviceKey) {
-    const supabase = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data, error } = await supabase.storage.from(BUCKET).list('', { limit: 10 });
-    const names = (data ?? []).map((f: any) => f.name);
-    if (error) console.error('league-chat health: could not list the bucket:', error);
-    snapshot = error
-      ? { ok: false, error: 'the league-chat bucket could not be listed' }
-      : { ok: names.includes('league.sqlite') && names.includes('sql-wasm.wasm'), files: names };
+// Claude's check costs nothing: retrieving the model proves the key works and
+// the model exists, without generating a token.
+let lastClaudeCheck: { at: number; model: string; result: Record<string, unknown> } | null = null;
+
+async function checkClaude(model: string) {
+  if (!anthropic) return { ok: false, error: 'ANTHROPIC_API_KEY is not set' };
+  if (lastClaudeCheck && lastClaudeCheck.model === model && Date.now() - lastClaudeCheck.at < HEALTH_TTL_MS) {
+    return { ...lastClaudeCheck.result, cached: true };
   }
-  const model = await pingModel();
-  return json({ ok: Boolean(serviceKey) && Boolean(model.ok) && Boolean(snapshot.ok), settings, model: llm?.name ?? null, modelCheck: model, snapshot });
+  let result: Record<string, unknown>;
+  try {
+    const info = await anthropic.models.retrieve(model);
+    result = { ok: true, model: info.id };
+  } catch (e) {
+    console.error('league-chat health: Claude check failed:', e);
+    result = { ok: false, error: describeModelFailure(e) };
+  }
+  lastClaudeCheck = { at: Date.now(), model, result };
+  return result;
 }
 
-const cleanHistory = (raw: unknown) =>
+/** The admin's Claude model; the default if the row is missing or unreadable. */
+async function readClaudeModel(supabase: any) {
+  const { data, error } = await supabase.from('league_chat_settings').select('claude_model').maybeSingle();
+  if (error) console.error('league-chat: could not read league_chat_settings:', error);
+  return resolveClaudeModel(data?.claude_model);
+}
+
+async function health() {
+  const settings = Object.fromEntries(
+    ['SB_SECRET_KEY', 'ANTHROPIC_API_KEY', 'LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'].map((name) => [name, Boolean(Deno.env.get(name))])
+  );
+  let snapshot: Record<string, unknown> = { ok: false, error: 'SB_SECRET_KEY is not set' };
+  let claudeModel = resolveClaudeModel(null);
+  if (serviceKey) {
+    const supabase = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    claudeModel = await readClaudeModel(supabase);
+    // Open it, not just list it: a reader that cannot load the file is the
+    // failure a member would hit.
+    try {
+      const db = await openSnapshot(supabase);
+      const builtAt = db.exec("select value from about where key = 'built_at'")[0]?.values?.[0]?.[0] ?? null;
+      snapshot = { ok: true, builtAt, reader: SQL_JS_VERSION };
+    } catch (e) {
+      console.error('league-chat health: could not open the snapshot:', e);
+      snapshot = { ok: false, error: 'the snapshot could not be opened', reader: SQL_JS_VERSION };
+    }
+  }
+  const [claude, gemma] = await Promise.all([checkClaude(claudeModel), pingGemma()]);
+  return json({
+    ok: Boolean(serviceKey) && Boolean(snapshot.ok) && Boolean(claude.ok || gemma.ok),
+    settings,
+    claude: { model: claudeModel, ...claude },
+    gemma: { model: llm?.name ?? null, ...gemma },
+    snapshot
+  });
+}
+
+type Turn = { role: 'user' | 'assistant'; content: string };
+
+const cleanHistory = (raw: unknown): Turn[] =>
   (Array.isArray(raw) ? raw : [])
     .filter((m: any) => (m?.role === 'user' || m?.role === 'assistant') && typeof m?.content === 'string')
     .slice(-6)
@@ -170,25 +255,34 @@ Deno.serve(async (req) => {
   }
 
   let question = '';
-  let history: Array<{ role: string; content: string }> = [];
+  let history: Turn[] = [];
   let unhinged = false;
+  let engine: string = ENGINES.claude;
   try {
     const body = await req.json();
     question = String(body?.question ?? '').trim().slice(0, MAX_QUESTION);
     history = cleanHistory(body?.history);
     // The chat window's voice switch; anything but `true` is the normal voice.
     unhinged = body?.unhinged === true;
+    // The chat window's engine; anything but 'gemma' is Claude.
+    engine = resolveEngine(body?.engine);
   } catch {
     return json({ error: 'Expected a JSON body with a question.' }, 400);
   }
   if (!question) return json({ error: 'Ask a question.' }, 400);
 
-  const log = (row: Record<string, unknown>) =>
-    supabase.from('chat_log').insert({ user_id: user.id, question, model: llm?.name ?? null, ...row });
+  const useClaude = engine === ENGINES.claude;
+  const modelName = useClaude ? await readClaudeModel(supabase) : (llm?.name ?? null);
 
-  if (!llm) {
+  const log = (row: Record<string, unknown>) =>
+    supabase.from('chat_log').insert({ user_id: user.id, question, model: modelName, ...row });
+
+  if (useClaude ? !anthropic : !llm) {
     await log({ kind: 'off', answer: '' });
-    return json({ kind: 'off', text: "The league chat isn't switched on yet.", queries: [], asOf: null });
+    const text = useClaude
+      ? "Claude isn't switched on for the league chat yet."
+      : "Gemma isn't switched on for the league chat. Switch the chat back to Claude.";
+    return json({ kind: 'off', text, queries: [], asOf: null, model: modelName });
   }
 
   // The daily cap, counted from the log.
@@ -204,13 +298,7 @@ Deno.serve(async (req) => {
   }
 
   const started = Date.now();
-  const tokens = { prompt_tokens: 0, completion_tokens: 0 };
-  const model = llm.connect({
-    onUsage: (u) => {
-      tokens.prompt_tokens += u.promptTokens;
-      tokens.completion_tokens += u.completionTokens;
-    }
-  });
+  const tokens: Record<string, number> = { prompt_tokens: 0, completion_tokens: 0 };
   try {
     const db = await openSnapshot(supabase);
     const about: Record<string, string | null> = {};
@@ -225,13 +313,34 @@ Deno.serve(async (req) => {
       ? (one(db, 'select opponent from games where season = ? and week = ? and owner = ?', [Number(about.current_season), Number(about.current_week), viewerName])?.[0] ?? null)
       : null;
 
-    const result = await answerQuestion({
-      question,
-      history,
-      model,
-      runSql: (sql: string) => runQuery(db, sql),
-      context: { viewerName, opponentName, about, members, unhinged }
-    });
+    const context = { viewerName, opponentName, about, members, unhinged };
+    const runSql = (sql: string) => runQuery(db, sql);
+    let result: any;
+    if (useClaude) {
+      const extras = claudeRequestExtras(claudeModelSupportsFallback(modelName));
+      result = await answerWithClaude({
+        question,
+        history,
+        model: modelName!,
+        runSql,
+        context,
+        deadline: started + ANSWER_BUDGET_MS,
+        // `fallbacks` is a beta, so the call goes through client.beta.
+        createMessage: (params: any) => anthropic!.beta.messages.create({ ...params, ...extras } as any)
+      });
+      tokens.prompt_tokens = result.usage.inputTokens;
+      tokens.completion_tokens = result.usage.outputTokens;
+      tokens.cache_read_tokens = result.usage.cacheReadTokens;
+      tokens.cache_write_tokens = result.usage.cacheWriteTokens;
+    } else {
+      const model = llm!.connect({
+        onUsage: (u) => {
+          tokens.prompt_tokens += u.promptTokens;
+          tokens.completion_tokens += u.completionTokens;
+        }
+      });
+      result = await answerQuestion({ question, history, model, runSql, context });
+    }
 
     await log({
       kind: result.kind,
@@ -247,7 +356,7 @@ Deno.serve(async (req) => {
     const asOf = about.current_season
       ? about.last_scored_week ? `${about.current_season} week ${about.last_scored_week}` : `${about.current_season}, before week 1`
       : null;
-    return json({ kind: result.kind, text: result.text, queries: result.queries, asOf });
+    return json({ kind: result.kind, text: result.text, queries: result.queries, asOf, model: modelName });
   } catch (e) {
     console.error('league-chat failed:', e);
     await log({

@@ -148,5 +148,5 @@ export {
   useFranchiseTransactions,
   useSeasonWeeks
 } from './useLeagueHistory.js';
-export { useAskLeague } from './useAskLeague.js';
+export { useAskLeague, useLeagueChatSettings, useSetClaudeModel } from './useAskLeague.js';
 export { useAutosubAccess, useMyAutosubs, useAutosubMutations } from './useAutosubs.js';

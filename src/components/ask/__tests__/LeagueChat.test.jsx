@@ -11,9 +11,14 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 let ask;
-vi.mock('../../../../hooks/queries/index.js', () => ({ useAskLeague: () => ask, usePlayersByName: () => ({ data: undefined }) }));
+let chatSettings;
+vi.mock('../../../../hooks/queries/index.js', () => ({
+  useAskLeague: () => ask,
+  useLeagueChatSettings: () => chatSettings,
+  usePlayersByName: () => ({ data: undefined })
+}));
 
-const { LeagueChatProvider, useLeagueChat, historyOf, UNHINGED_KEY } = await import('../LeagueChatContext.jsx');
+const { LeagueChatProvider, useLeagueChat, historyOf, UNHINGED_KEY, ENGINE_KEY } = await import('../LeagueChatContext.jsx');
 const { default: LeagueChat, ChatLauncher, LeagueChatOffset } = await import('../LeagueChat.jsx');
 
 const RECORD = {
@@ -58,6 +63,7 @@ const realWidth = window.innerWidth;
 beforeEach(() => {
   localStorage.clear();
   ask = askWith([]);
+  chatSettings = { data: { claudeModel: 'claude-sonnet-5-5' } };
   window.innerWidth = 1280;
   // vaul reads the drawer's computed `transform`, which jsdom does not compute.
   const real = window.getComputedStyle.bind(window);
@@ -104,7 +110,7 @@ describe('LeagueChat', () => {
     expect(within(topics).getByRole('button', { name: 'Records' })).toHaveAttribute('aria-pressed', 'true');
     await userEvent.click(within(panel()).getByRole('button', { name: "Who's been the most successful manager?" }));
 
-    expect(ask.mutate).toHaveBeenCalledWith({ question: "Who's been the most successful manager?", history: [], unhinged: false }, expect.any(Object));
+    expect(ask.mutate).toHaveBeenCalledWith({ question: "Who's been the most successful manager?", history: [], unhinged: false, engine: 'claude' }, expect.any(Object));
     // The verdict, then its reasons.
     expect(within(panel()).getByText('Rohit is the most successful manager.')).toHaveClass('font-semibold');
     expect(within(panel()).getByText('One title and five playoff trips.')).toBeInTheDocument();
@@ -148,6 +154,7 @@ describe('LeagueChat', () => {
     expect(ask.mutate.mock.calls[1][0]).toEqual({
       question: 'and in the playoffs?',
       unhinged: false,
+      engine: 'claude',
       history: [
         { role: 'user', content: 'my record vs Humza?' },
         { role: 'assistant', content: "You're 5-3 against Humza." }
@@ -306,6 +313,35 @@ describe('the voice switch', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(toggle);
     expect(localStorage.getItem(UNHINGED_KEY)).toBeNull();
+  });
+});
+
+describe('the model picker', () => {
+  it('asks Claude by default, named by the league\'s model', async () => {
+    chatSettings = { data: { claudeModel: 'claude-opus-5-5' } };
+    ask = askWith([{ kind: 'answer', text: 'Yes.', queries: [RECORD], asOf: null }]);
+    renderChat();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
+    expect(within(panel()).getByRole('combobox', { name: 'Model' })).toHaveTextContent('Claude Opus 5.5');
+    await userEvent.type(screen.getByLabelText('Your question'), 'first?{Enter}');
+    expect(ask.mutate.mock.calls[0][0]).toMatchObject({ question: 'first?', engine: 'claude' });
+  });
+
+  it('names the default model while the setting loads or cannot be read', async () => {
+    chatSettings = { data: undefined };
+    renderChat();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
+    expect(within(panel()).getByRole('combobox', { name: 'Model' })).toHaveTextContent('Claude Sonnet 5.5');
+  });
+
+  it('remembers Gemma in this browser, and the next question carries it', async () => {
+    localStorage.setItem(ENGINE_KEY, 'gemma');
+    ask = askWith([{ kind: 'answer', text: 'Yes.', queries: [RECORD], asOf: null }]);
+    renderChat();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
+    expect(within(panel()).getByRole('combobox', { name: 'Model' })).toHaveTextContent('Gemma 4');
+    await userEvent.type(screen.getByLabelText('Your question'), 'first?{Enter}');
+    expect(ask.mutate.mock.calls[0][0]).toMatchObject({ engine: 'gemma' });
   });
 });
 

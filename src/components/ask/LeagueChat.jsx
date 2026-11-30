@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { Flame, MessagesSquare, RotateCcw, X } from 'lucide-react';
+import { Cpu, Flame, MessagesSquare, RotateCcw, X } from 'lucide-react';
 
 import { cn } from '../../lib/utils';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { useKeyboardFrame } from '../../hooks/use-keyboard-frame';
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '../ui/drawer';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Switch } from '../ui/switch';
+import { ENGINES } from '../../../services/leagueChatModels.js';
 import { useLeagueChat } from './LeagueChatContext.jsx';
 import { Composer, ConversationBody } from './ChatParts.jsx';
 
@@ -87,6 +89,28 @@ const VoiceToggle = ({ chat, id }) => (
   </label>
 );
 
+/**
+ * The model picker: Claude (the league's model, which an admin chooses in
+ * Settings → League chat) or Gemma. Like the voice, it applies from the next
+ * question on. A row of its own under the header, which has no room left at
+ * phone width.
+ */
+const ModelPicker = ({ chat, id }) => (
+  <div className="flex items-center gap-2 px-4 pb-2">
+    <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <label htmlFor={id} className="text-xs font-medium text-muted-foreground">Model</label>
+    <Select value={chat.engine} onValueChange={chat.setEngine} disabled={chat.isPending}>
+      <SelectTrigger id={id} className="h-8 w-auto min-w-0 gap-2 border-border/60 bg-transparent px-2.5 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ENGINES.claude}>{chat.claudeLabel}</SelectItem>
+        <SelectItem value={ENGINES.gemma}>Gemma 4</SelectItem>
+      </SelectContent>
+    </Select>
+  </div>
+);
+
 /** The chat: a Menu-style drawer below `md`, a panel down the left from `md`. */
 const LeagueChat = () => {
   const chat = useLeagueChat();
@@ -155,6 +179,7 @@ const LeagueChat = () => {
             <VoiceToggle chat={chat} id="chat-voice-drawer" />
             <ResetButton chat={chat} />
           </DrawerHeader>
+          <ModelPicker chat={chat} id="chat-model-drawer" />
           {/* Only the handle and header drag the drawer, as the Menu is put
               away. A swipe on the messages or the field, which is how a
               keyboard gets put away, never closes the chat. */}
@@ -195,6 +220,7 @@ const LeagueChat = () => {
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
+      <ModelPicker chat={chat} id="chat-model-panel" />
       {body}
       {composer(open)}
     </aside>

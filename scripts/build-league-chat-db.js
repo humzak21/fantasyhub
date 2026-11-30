@@ -14,6 +14,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 import '../services/db/client.server.js';
 
@@ -30,15 +31,17 @@ export async function buildLeagueChatSnapshot({ db = getDb(getContext()), dryRun
 
   const wasmPath = require.resolve('sql.js/dist/sql-wasm.wasm');
   const wasm = readFileSync(wasmPath);
+  // sql.js does not export its package.json; it sits two levels above dist/.
+  const wasmVersion = JSON.parse(readFileSync(path.join(path.dirname(wasmPath), '..', 'package.json'), 'utf8')).version;
   const SQL = await initSqlJs({ wasmBinary: wasm });
   const snapshot = writeSnapshot(SQL, tables);
   if (out) writeFileSync(out, snapshot);
 
   const rows = Object.fromEntries(Object.entries(tables).map(([name, list]) => [name, list.length]));
-  const summary = { bytes: snapshot.byteLength, rows, currentYear: meta.currentYear, currentWeek: meta.currentWeek, lastScoredWeek: meta.lastScoredWeek };
+  const summary = { bytes: snapshot.byteLength, sqlJs: wasmVersion, rows, currentYear: meta.currentYear, currentWeek: meta.currentWeek, lastScoredWeek: meta.lastScoredWeek };
   if (dryRun) return { dryRun: true, ...summary };
 
-  await db.leagueChat.saveLeagueSnapshot({ snapshot, wasm });
+  await db.leagueChat.saveLeagueSnapshot({ snapshot, wasm, wasmVersion });
   return { uploaded: true, ...summary };
 }
 

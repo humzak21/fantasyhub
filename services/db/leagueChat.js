@@ -14,12 +14,20 @@ import { selectAll } from './paging.js';
 import { createLogger } from './logger.js';
 import { fromDbShape } from './caseMap.js';
 import { toSeasonConfig, deriveCurrentWeek } from '../../utils/seasonConfig.js';
+import { CLAUDE_MODELS, resolveClaudeModel, resolveEngine } from '../leagueChatModels.js';
 
 const log = createLogger('db:leagueChat');
 
 export const SNAPSHOT_BUCKET = 'league-chat';
 export const SNAPSHOT_PATH = 'league.sqlite';
-export const WASM_PATH = 'sql-wasm.wasm';
+/**
+ * The wasm is stored under its sql.js version, because the edge function's
+ * sql.js JS can only load the wasm of its own release: it loads
+ * `sql-wasm-<its version>.wasm`, so a newer build here adds a file beside the
+ * one the deployed function reads instead of replacing it. (`sql-wasm.wasm`,
+ * the old single name, is left as it was last written: sql.js 1.15.2.)
+ */
+export const wasmPath = (version) => `sql-wasm-${version}.wasm`;
 
 const all = (ctx, table, columns, order, label) =>
   selectAll(() => {
@@ -92,28 +100,65 @@ export async function getLeagueSnapshotSources(ctx, { now = new Date() } = {}) {
 }
 
 /** Store the built snapshot and the wasm that wrote it. Service role only. */
-export async function saveLeagueSnapshot(ctx, { snapshot, wasm }) {
+export async function saveLeagueSnapshot(ctx, { snapshot, wasm, wasmVersion }) {
   const bucket = ctx.client.storage.from(SNAPSHOT_BUCKET);
   const put = async (path, body, contentType) => {
     const { error } = await bucket.upload(path, body, { contentType, upsert: true, cacheControl: '60' });
     if (error) throwDbError(error, `Upload ${path} for the league chat`);
   };
   // The wasm first: a snapshot is only useful next to a reader that can open it.
-  if (wasm) await put(WASM_PATH, wasm, 'application/wasm');
+  if (wasm) {
+    if (!wasmVersion) throw new Error('Upload the sql.js wasm for the league chat: its version is required');
+    await put(wasmPath(wasmVersion), wasm, 'application/wasm');
+  }
   await put(SNAPSHOT_PATH, snapshot, 'application/vnd.sqlite3');
   return { bytes: snapshot.byteLength };
 }
 
 /**
+ * The league chat's settings row: which Claude model answers. Public read; a
+ * missing row or a model no longer on the list reads as the default.
+ *
+ * @returns {Promise<{ claudeModel: string, updatedAt: string|null }>}
+ */
+export async function getChatSettings(ctx) {
+  const row = unwrap(
+    await ctx.client.from('league_chat_settings').select('claude_model, updated_at').maybeSingle(),
+    'Get the league chat settings',
+    { allowMissing: true }
+  );
+  return { claudeModel: resolveClaudeModel(row?.claude_model), updatedAt: row?.updated_at ?? null };
+}
+
+/**
+ * Change the Claude model for everybody's chat. Admin only: the table's update
+ * policy is `is_admin()`, and RLS refusing an update returns no row, which is
+ * reported rather than taken for success.
+ */
+export async function setClaudeModel(ctx, model) {
+  if (!CLAUDE_MODELS.some((m) => m.id === model)) throw new Error(`${model} is not a Claude model the chat offers`);
+  const rows = unwrap(
+    await ctx.client.from('league_chat_settings').update({ claude_model: model }).eq('id', true).select('claude_model'),
+    'Change the league chat model'
+  ) ?? [];
+  if (!rows.length) throw new Error('Only an admin can change the league chat model.');
+  log.info(`league chat model set to ${model}`);
+  return { claudeModel: rows[0].claude_model };
+}
+
+/**
  * Ask the league chat. `history` is the conversation so far, oldest first, as
  * `{ role: 'user'|'assistant', content }`; the function keeps the last few.
- * `unhinged` is the chat window's voice switch.
+ * `unhinged` is the chat window's voice switch, `engine` its model picker
+ * ('claude', the default, or 'gemma').
  *
- * @returns {Promise<{ kind: 'answer'|'data'|'none', text: string,
- *   queries: Array<{ sql: string, columns: string[], rows: any[][], rowCount: number }>, asOf: string|null }>}
+ * @returns {Promise<{ kind: 'answer'|'data'|'none'|'off', text: string,
+ *   queries: Array<{ sql: string, columns: string[], rows: any[][], rowCount: number }>, asOf: string|null, model: string|null }>}
  */
-export async function askLeague(ctx, question, { history = [], unhinged = false } = {}) {
-  const { data, error } = await ctx.client.functions.invoke('league-chat', { body: { question, history, unhinged: Boolean(unhinged) } });
+export async function askLeague(ctx, question, { history = [], unhinged = false, engine } = {}) {
+  const { data, error } = await ctx.client.functions.invoke('league-chat', {
+    body: { question, history, unhinged: Boolean(unhinged), engine: resolveEngine(engine) }
+  });
   if (error) {
     // A non-2xx carries the function's own message in its body.
     let message = error.message;
@@ -130,6 +175,7 @@ export async function askLeague(ctx, question, { history = [], unhinged = false 
     kind: data?.kind ?? 'none',
     text: String(data?.text ?? ''),
     queries: Array.isArray(data?.queries) ? data.queries : [],
-    asOf: data?.asOf ?? null
+    asOf: data?.asOf ?? null,
+    model: data?.model ?? null
   };
 }
