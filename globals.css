@@ -50,6 +50,12 @@
  * (and currently forces dark). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* `keyboard:` applies while a field has the phone's on-screen keyboard: the
+ * bars pinned to the bottom of the screen step aside, because iOS pins them to
+ * a bottom edge under the keyboard. Set on <html> by
+ * `src/utils/keyboardViewport.js`. */
+@custom-variant keyboard (&:where([data-keyboard="open"] *));
+
 /*
  * `@theme inline`, and the palette below is stored as *complete colours* in
  * oklch — not as the bare HSL triplets this file used to hold.

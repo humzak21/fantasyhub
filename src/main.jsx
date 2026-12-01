@@ -12,6 +12,11 @@ import ErrorBoundary from '../utils/errorBoundary.jsx'
 import { Toaster } from './components/ui/sonner.jsx'
 import '../globals.css'
 import { registerServiceWorker } from './utils/pushNotifications.js'
+import { installKeyboardViewportGuard } from './utils/keyboardViewport.js'
+
+// Bottom bars step aside for the phone keyboard, and iOS's panned viewport is
+// put back once it has gone. Once for the process, like the service worker.
+installKeyboardViewportGuard()
 
 // One client for the process. Created here rather than at module scope in
 // queryClient.js so tests can mount a tree with their own.

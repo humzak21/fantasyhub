@@ -10,6 +10,7 @@ import {
 } from '../../../hooks/queries/index.js';
 import ParlayCurrentPick from './ParlayCurrentPick.jsx';
 import PlayerPicker from './PlayerPicker.jsx';
+import { dismissKeyboard } from '../../utils/keyboardViewport.js';
 import { usePickDraft } from './pickDraft.js';
 
 /**
@@ -89,6 +90,9 @@ export function ParlayMyPick({
     try {
       await submit.mutateAsync({ pickEmWeekId: pickEmWeek.id, playerId, playerName });
       clearDraft('parlay');
+      // The picker goes with the save: blur it first, or iOS keeps its
+      // keyboard's accessory bar on screen.
+      dismissKeyboard();
       setIsEditing(false);
       onDone?.();
     } catch (err) {
@@ -151,6 +155,7 @@ export function ParlayMyPick({
             isEditing
               ? () => {
                   clearDraft('parlay');
+                  dismissKeyboard();
                   setIsEditing(false);
                   onDone?.();
                 }

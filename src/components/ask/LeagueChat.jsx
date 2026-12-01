@@ -124,6 +124,20 @@ const LeagueChat = () => {
     if (keyboard && el) el.scrollTop = el.scrollHeight;
   }, [keyboard]);
 
+  // iOS scrolls the page under the drawer to bring the field into view (370px
+  // in the Simulator), and leaves some of it behind when the keyboard goes,
+  // so the page came back somewhere else. Put it back where it was opened.
+  useEffect(() => {
+    if (!isMobile || !chat.isOpen) return undefined;
+    const { scrollX, scrollY } = window;
+    return () => {
+      const restore = () => window.scrollTo(scrollX, scrollY);
+      restore();
+      // Again once the keyboard has finished going, which scrolls on its own.
+      window.setTimeout(restore, 400);
+    };
+  }, [isMobile, chat.isOpen]);
+
   // Escape closes the side panel; the drawer handles its own.
   useEffect(() => {
     if (!chat.isOpen || isMobile) return undefined;
@@ -159,8 +173,9 @@ const LeagueChat = () => {
     // vaul's own keyboard handling (`repositionInputs`) moves the drawer up by
     // the keyboard's height while iOS pans the page up as well, so the drawer
     // went off the top of the screen. It is off, and the drawer sits on the
-    // keyboard itself, sized to the strip the keyboard leaves
-    // (`useKeyboardFrame`): header, latest answer and field all in view.
+    // keyboard, sized to what the keyboard leaves (`useKeyboardFrame`, which
+    // covers both ways iOS makes room): header, latest answer and field all
+    // in view. `85dvh` alone does not shrink for a keyboard.
     return (
       <Drawer
         open={chat.isOpen}
@@ -255,7 +270,7 @@ export const ChatLauncher = () => {
       title="Ask og jits"
       className={cn(
         LAUNCHER,
-        'fixed right-4 z-40 h-12 w-12 lg:right-6',
+        'fixed right-4 z-40 h-12 w-12 lg:right-6 keyboard:invisible',
         'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6',
         chat.isOpen && 'ring-2 ring-primary/50 ring-offset-2 ring-offset-background'
       )}

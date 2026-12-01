@@ -239,34 +239,68 @@ describe('LeagueChat', () => {
     expect(within(drawer).getByRole('group', { name: 'Topics' }).closest('[data-vaul-no-drag]')).not.toBeNull();
   });
 
-  it('sits on the keyboard when it is up on a phone, rather than being pushed off the top', async () => {
+  it('sits on the keyboard on a phone, sized to what it leaves, whichever way iOS makes room', async () => {
     window.innerWidth = 375;
     const vv = Object.assign(new EventTarget(), { height: 667, offsetTop: 0, width: 375 });
     const realVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
     const realHeight = window.innerHeight;
     window.innerHeight = 667;
+    // Measured once per frame, so let a frame pass after each event.
+    const viewportMoves = () => act(async () => {
+      vv.dispatchEvent(new Event('resize'));
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
     try {
       renderChat();
       await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
       const drawer = await screen.findByRole('dialog', { name: 'Ask og jits' });
-      expect(drawer.style.bottom).toBe('');
+      expect(drawer.style.height).toBe('');
 
+      // Earlier iOS: the layout viewport stays, a 360px strip is panned up 200px.
       vv.height = 360;
       vv.offsetTop = 200;
-      await act(async () => { vv.dispatchEvent(new Event('resize')); });
+      await viewportMoves();
       expect(drawer.style.bottom).toBe('107px');
       expect(drawer.style.height).toBe('352px');
 
+      // iOS 27: the layout viewport itself shrinks, and offsetTop is noise.
+      window.innerHeight = 384;
+      vv.height = 384;
+      vv.offsetTop = 330;
+      await viewportMoves();
+      expect(drawer.style.bottom).toBe('0px');
+      expect(drawer.style.height).toBe('376px');
+
+      window.innerHeight = 667;
       vv.height = 667;
       vv.offsetTop = 0;
-      await act(async () => { vv.dispatchEvent(new Event('resize')); });
+      await viewportMoves();
       expect(drawer.style.bottom).toBe('');
+      expect(drawer.style.height).toBe('');
     } finally {
       window.innerHeight = realHeight;
       if (realVv) Object.defineProperty(window, 'visualViewport', realVv);
       else delete window.visualViewport;
     }
+  });
+
+  it('puts the keyboard away as it closes, so iOS leaves no accessory bar behind', async () => {
+    window.innerWidth = 375;
+    renderChat();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Ask og jits' });
+    const field = within(drawer).getByLabelText('Your question');
+    field.focus();
+    const blur = vi.spyOn(field, 'blur');
+    await userEvent.keyboard('{Escape}');
+    expect(blur).toHaveBeenCalled();
+  });
+
+  it('opens on the topics with no explainer above them', async () => {
+    renderChat();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask og jits' }));
+    expect(screen.queryByText(/since 2020/)).toBeNull();
   });
 
   it('can be opened from anywhere with a question, which it asks', async () => {

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
 import { useAskLeague, useLeagueChatSettings } from '../../../hooks/queries/index.js';
+import { dismissKeyboard } from '../../utils/keyboardViewport.js';
 import { claudeModelLabel, DEFAULT_CLAUDE_MODEL, ENGINES, resolveEngine } from '../../../services/leagueChatModels.js';
 
 /**
@@ -132,7 +133,9 @@ export function LeagueChatProvider({ enabled = true, children }) {
     messages,
     isPending: ask.isPending,
     open,
-    close: () => setIsOpen(false),
+    // Blur first: iOS leaves its keyboard's accessory bar on screen when the
+    // focused field is taken away rather than blurred.
+    close: () => { dismissKeyboard(); setIsOpen(false); },
     send,
     reset: () => setMessages([]),
     unhinged,
