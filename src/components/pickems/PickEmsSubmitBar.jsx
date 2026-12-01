@@ -16,7 +16,8 @@ import { cn } from '../../lib/utils';
  * It sticks to the bottom of the viewport instead. Picking is the thing this
  * page is for, and the count and the button are the state of that task, so
  * they should not scroll away from it. `bottom-16` clears the phone tab bar;
- * from lg up there is no tab bar to clear.
+ * from lg up there is no tab bar to clear. It hides, like the tab bar, while a
+ * field has the on-screen keyboard (`utils/keyboardViewport.js`).
  */
 export function PickEmsSubmitBar({
   totalPicks,
@@ -42,6 +43,9 @@ export function PickEmsSubmitBar({
     <div
       className={cn(
         'sticky bottom-16 z-30 -mx-4 border-t bg-card/95 px-4 py-3 backdrop-blur',
+        // Pinned to a bottom edge that is under the keyboard while one is up,
+        // so it would show through around it: invisible, keeping its room.
+        'keyboard:invisible',
         'sm:-mx-6 sm:px-6 lg:bottom-0 lg:mx-0 lg:rounded-lg lg:border',
         className
       )}

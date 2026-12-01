@@ -3056,6 +3056,28 @@ unviewable.
 is the *expanded* viewport, so a `vh`-sized panel runs under the address bar
 and its last row is unreachable.
 
+**The phone keyboard and the bottom bars** (`src/utils/keyboardViewport.js`,
+installed once from `src/main.jsx`). iOS pins `position: fixed` and `sticky`
+bars to a bottom edge the keyboard sits on or over, so the tab bar, the
+pick'ems submit bar and the chat launcher showed through and around the
+keyboard, and since iOS 26 WebKit can leave the viewport panned after the
+keyboard goes (WebKit 300523, Apple FB19889436), drawing those bars part-way
+up the screen until something scrolls.
+
+- **A bottom bar takes `keyboard:invisible`.** The `keyboard:` variant
+  (globals.css) applies while `<html data-keyboard="open">`, which the guard
+  sets from focus, not from measuring, on a touch screen below `lg`.
+  `invisible`, not `hidden`, so a sticky bar keeps its room and nothing under
+  the field moves. A new bar pinned to the bottom adds the class.
+- **After the keyboard goes, a viewport left panned is nudged** with a
+  one-pixel scroll and back, only when it measurably is and the reader has not
+  pinch-zoomed.
+- **Blur a field before removing it** (`dismissKeyboard()`). iOS leaves its
+  keyboard's accessory bar on screen when the focused field is unmounted
+  rather than blurred: the chat's `close()` and the parlay picker's save and
+  cancel do this. A sheet or panel that can close with a field focused does
+  the same.
+
 **Never put a `transform` on `<body>` or the app root**, and never set
 `touch-action: none` on `<body>`. A transformed element becomes the containing
 block for every `position: fixed` descendant; `touch-action: none` on an
@@ -3847,16 +3869,23 @@ like a right "8-2", so a sentence that cannot be checked is never shown.
   topics); from `md` a panel down the left side, closed by Escape, and from
   `lg` `LeagueChatOffset` moves the page over beside it.
 - **The drawer sits on the keyboard, and vaul's keyboard handling is off**
-  (`repositionInputs={false}`). iOS does not resize the page for the
-  keyboard. It shrinks the visual viewport and pans it up to show the field.
-  vaul lifted the drawer by the keyboard's height on top of that pan, so the
-  drawer went off the top of the screen, messages and all.
-  `useKeyboardFrame` (`src/hooks/use-keyboard-frame.js`) reads the visual
-  viewport's height and `offsetTop` instead, and sets the drawer's `bottom`
-  to what lies below the visible strip and its height to fit inside it. The
-  latest answer is scrolled into view when the keyboard comes up. The
-  arithmetic is the pure `keyboardFrame`, which is what is tested. A real
-  keyboard can only be checked on a phone. The messages and the composer
+  (`repositionInputs={false}`). vaul lifted the drawer by the keyboard's
+  height on top of iOS's own pan, so the drawer went off the top of the
+  screen, messages and all. `useKeyboardFrame`
+  (`src/hooks/use-keyboard-frame.js`) sets the drawer's `bottom` and height
+  instead, and **iOS makes room for a keyboard two ways, both measured in the
+  iOS 27 Simulator on 2026-12-01**: with the chat open the layout viewport
+  itself shrank (`innerHeight` 714 → 384) while `visualViewport.offsetTop`
+  read a meaningless 330; with the login popover's field it stayed 714 and
+  only the visual viewport shrank. So the keyboard is "the screen is shorter
+  than it was while the drawer was open", not "the visual viewport is shorter
+  than `innerHeight`" (which missed the first case, left the drawer at its
+  `85dvh`, and ran it 223px off the top: `dvh` does not shrink for a
+  keyboard), and `offsetTop` only ever lifts the drawer within the room the
+  visual viewport has to pan in. The arithmetic is the pure `keyboardFrame`,
+  tested against both measurements. Closing restores the page's scroll, which
+  iOS moved to show the field, and `close()` blurs the field first (see "The
+  phone keyboard and the bottom bars"). The messages and the composer
   carry `data-vaul-no-drag`, so a swipe there (which is how a keyboard is put
   away) scrolls or dismisses the keyboard and never drags the chat closed:
   only the handle and header drag it, as with the Menu.

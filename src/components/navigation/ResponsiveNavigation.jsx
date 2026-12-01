@@ -303,6 +303,8 @@ export const MobileTabBar = ({ tabs, activeTab, shouldShowTab = () => true, acco
         aria-label="Main"
         className={cn(
           'fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur lg:hidden',
+          // Out of sight while a field has the keyboard (keyboardViewport.js).
+          'keyboard:invisible',
           // Sits above the home indicator rather than under it.
           'pb-[env(safe-area-inset-bottom)]'
         )}

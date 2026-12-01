@@ -26,18 +26,12 @@ export const TOPICS = [
   { id: 'takes', label: 'Takes', icon: Flame, questions: ['Which takes are still open?', "Who's posted the best takes?", 'Who says Hell Nah the most?'] }
 ];
 
-/** The empty chat: what it can do, the topic tiles, and a topic's questions as rows. */
-export function TopicPicker({ onAsk, intro = true, columns = 'grid-cols-3' }) {
+/** The empty chat: the topic tiles, and a topic's questions as rows. */
+export function TopicPicker({ onAsk, columns = 'grid-cols-3' }) {
   const [topicId, setTopicId] = useState(null);
   const topic = TOPICS.find((t) => t.id === topicId);
   return (
     <div className="space-y-4">
-      {intro && (
-        <p className="text-sm text-muted-foreground">
-          Ask anything about the league since 2020. Opinions come with their reasons, and every figure comes from the
-          league&apos;s own data.
-        </p>
-      )}
       <div role="group" aria-label="Topics" className={cn('grid gap-2', columns)}>
         {TOPICS.map((t) => {
           const Icon = t.icon;
@@ -142,7 +136,7 @@ export const TypingIndicator = () => (
 );
 
 /** The conversation: the topic picker when empty, then questions and answer cards. */
-export function ConversationBody({ messages, isPending, onAsk, scrollRef, className, pickerColumns, intro = true }) {
+export function ConversationBody({ messages, isPending, onAsk, scrollRef, className, pickerColumns }) {
   const innerRef = useRef(null);
   const ref = scrollRef ?? innerRef;
   useEffect(() => {
@@ -151,7 +145,7 @@ export function ConversationBody({ messages, isPending, onAsk, scrollRef, classN
   }, [messages.length, isPending, ref]);
   return (
     <div ref={ref} className={cn('space-y-3', className)} aria-live="polite">
-      {messages.length === 0 && !isPending && <TopicPicker onAsk={onAsk} columns={pickerColumns} intro={intro} />}
+      {messages.length === 0 && !isPending && <TopicPicker onAsk={onAsk} columns={pickerColumns} />}
       {messages.map((m) => (m.role === 'user' ? <QuestionBubble key={m.id}>{m.content}</QuestionBubble> : <AnswerCard key={m.id} message={m} />))}
       {isPending && <TypingIndicator />}
     </div>
