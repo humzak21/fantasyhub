@@ -183,15 +183,18 @@ const SeasonProgressBar = ({
                   </span>
                 </div>
               </div>
-              {/* Trade Deadline Separator after Week 13.
+              {/* The divider between the regular season and the playoffs,
+                  after the season's last regular week. It was a literal
+                  `week === 13`, labelled the trade deadline, which put it a
+                  week early in a 14-week regular season.
                   `relative` on this wrapper is load-bearing: without it the
                   absolutely-positioned clock resolved against the progress
                   bar's outer `relative` container, which sits *outside* the
                   scroller — so the icon escaped the clip and dragged the whole
                   document 242px wider than the viewport, while every other
                   element measured as fitting. */}
-              {week === 13 && (
-                <div className="relative flex flex-col items-center justify-center px-1" title="Trade Deadline">
+              {week === regularSeasonWeeks && week < totalWeeks && (
+                <div className="relative flex flex-col items-center justify-center px-1" title={`Playoffs begin week ${playoffStartWeek}`}>
                   <div className="w-px h-8 bg-purple-400"></div>
                   <div className="absolute">
                     <Clock size={16} className="text-purple-500 bg-card rounded-full" />
