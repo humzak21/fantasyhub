@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ListOrdered, RotateCcw, Search, Star, Undo2, Zap } from 'lucide-react';
+import { ListOrdered, RotateCcw, Search, Star, Timer, Undo2, Zap } from 'lucide-react';
 
 import PageHeader from '../layout/PageHeader.jsx';
 import { Badge } from '../ui/badge';
@@ -47,6 +47,19 @@ import { PLAYER_POOL, POOL_AS_OF, POOL_SOURCES } from './playerPool2027.js';
 const STORAGE_KEY = 'mockdraft:2027';
 const POSITION_FILTERS = ['All', 'QB', 'RB', 'WR', 'TE', 'FLEX', 'K', 'DST'];
 const SPEEDS = { normal: 450, fast: 120, instant: 0 };
+// Seconds the viewer has for each pick; 0 is no clock. 1:30 is the default.
+const PICK_CLOCKS = [
+  { seconds: 90, label: '1:30' },
+  { seconds: 60, label: '1:00' },
+  { seconds: 120, label: '2:00' },
+  { seconds: 0, label: 'Off' }
+];
+const DEFAULT_CLOCK = 90;
+
+const formatClock = (ms) => {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+};
 
 const posLabel = (pos) => (pos === 'DST' ? 'D/ST' : pos);
 
@@ -56,7 +69,7 @@ function readSaved() {
     if (!raw) return null;
     const saved = JSON.parse(raw);
     if (!saved?.settings || !Array.isArray(saved.picks)) return null;
-    return { ...saved, seed: saved.seed ?? 1, settings: normalizeSettings({ ...saved.settings, superflex: false }) };
+    return { ...saved, seed: saved.seed ?? 1, clock: saved.clock ?? DEFAULT_CLOCK, settings: normalizeSettings({ ...saved.settings, superflex: false }) };
   } catch {
     return null;
   }
@@ -112,13 +125,14 @@ function Setup({ initial, onStart, saved, onResume }) {
   const [slot, setSlot] = useState(String(initial.slot));
   const [scoring, setScoring] = useState(initial.scoring);
   const [bench, setBench] = useState(initial.bench);
+  const [clock, setClock] = useState(DEFAULT_CLOCK);
 
   const slotOptions = ['random', ...Array.from({ length: teams }, (_, i) => String(i + 1))];
   const effectiveSlot = slot === 'random' || Number(slot) <= teams ? slot : 'random';
 
   const start = () => {
     const pick = effectiveSlot === 'random' ? 1 + Math.floor(Math.random() * teams) : Number(effectiveSlot);
-    onStart(normalizeSettings({ teams, slot: pick, scoring, superflex: false, bench }));
+    onStart(normalizeSettings({ teams, slot: pick, scoring, superflex: false, bench }), clock);
   };
 
   const field = 'flex flex-col gap-1.5 text-sm';
@@ -136,7 +150,7 @@ function Setup({ initial, onStart, saved, onResume }) {
             </Button>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
           <label className={field}>
             <span className="text-muted-foreground">Teams</span>
             <Select value={String(teams)} onValueChange={(v) => setTeams(Number(v))}>
@@ -197,6 +211,21 @@ function Setup({ initial, onStart, saved, onResume }) {
               </SelectContent>
             </Select>
           </label>
+          <label className={field}>
+            <span className="text-muted-foreground">Pick timer</span>
+            <Select value={String(clock)} onValueChange={(v) => setClock(Number(v))}>
+              <SelectTrigger aria-label="Pick timer">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PICK_CLOCKS.map((c) => (
+                  <SelectItem key={c.seconds} value={String(c.seconds)}>
+                    {c.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
         </div>
         <p className="text-xs text-muted-foreground">
           Set to the league&apos;s own draft: {LEAGUE_DRAFT.teams} teams, {SCORING[LEAGUE_DRAFT.scoring].label}, one QB,{' '}
@@ -204,6 +233,7 @@ function Setup({ initial, onStart, saved, onResume }) {
           <br />
           Lineup: {lineupSlots().map((s) => s.label).join(', ')}, plus {bench} bench.{' '}
           {lineupSlots().length + bench} rounds.
+          {clock > 0 ? ` You get ${PICK_CLOCKS.find((c) => c.seconds === clock).label} a pick, then the computer picks for you.` : ''}
         </p>
         <Button size="lg" className="w-full sm:w-auto" onClick={start}>
           Start draft
@@ -523,7 +553,7 @@ export default function MockDraftPage() {
   const leagueTeams = useMemo(() => activeSeason?.teams ?? [], [activeSeason]);
 
   const [saved] = useState(readSaved);
-  const [draft, setDraft] = useState(null); // { settings, picks, seed }
+  const [draft, setDraft] = useState(null); // { settings, picks, seed, clock }
   const [speed, setSpeed] = useState('normal');
   const [tab, setTab] = useState('players');
 
@@ -586,8 +616,8 @@ export default function MockDraftPage() {
     if (done) setTab('results');
   }, [done]);
 
-  const start = useCallback((s) => {
-    setDraft({ settings: s, picks: [], seed: 1 + Math.floor(Math.random() * 2 ** 31) });
+  const start = useCallback((s, clock = DEFAULT_CLOCK) => {
+    setDraft({ settings: s, picks: [], seed: 1 + Math.floor(Math.random() * 2 ** 31), clock });
     setTab('players');
   }, []);
 
@@ -598,6 +628,39 @@ export default function MockDraftPage() {
     },
     [onClock, userTeam]
   );
+
+  // The pick clock: a fresh deadline each time the viewer comes on the
+  // clock (undo and resume included), and the computer's pick when it runs
+  // out. A deadline rather than a countdown, so a backgrounded tab that the
+  // browser throttles still expires on time.
+  const clockSeconds = draft?.clock ?? 0;
+  const [deadline, setDeadline] = useState(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!onClock || clockSeconds <= 0) {
+      setDeadline(null);
+      return;
+    }
+    const at = Date.now() + clockSeconds * 1000;
+    setNow(Date.now());
+    setDeadline(at);
+  }, [onClock, clockSeconds, picks.length]);
+  useEffect(() => {
+    if (deadline == null) return undefined;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [deadline]);
+  const remaining = deadline == null ? null : deadline - now;
+  useEffect(() => {
+    if (remaining == null || remaining > 0) return;
+    const at = picks.length;
+    setDeadline(null);
+    setDraft((d) => {
+      if (!d || d.picks.length !== at) return d;
+      const next = runCpuPicks({ board, picks: d.picks, settings: d.settings, userTeam: -1, seed: d.seed, limit: 1 });
+      return next.length > d.picks.length ? { ...d, picks: next } : d;
+    });
+  }, [remaining, picks.length, board]);
 
   // The computer's rule picks for the viewer: the team on the clock is theirs.
   const autoPick = () => {
@@ -717,6 +780,23 @@ export default function MockDraftPage() {
                     <SelectItem value="instant">Instant</SelectItem>
                   </SelectContent>
                 </Select>
+              )}
+              {onClock && remaining != null && (
+                <div
+                  role="timer"
+                  aria-label={`Time left to pick: ${formatClock(remaining)}`}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-display text-xl font-semibold tabular-nums',
+                    remaining <= 10000
+                      ? 'border-destructive/50 text-destructive'
+                      : remaining <= 30000
+                        ? 'border-warning/50 text-warning'
+                        : 'border-primary/40 text-primary'
+                  )}
+                >
+                  <Timer className="h-4 w-4" aria-hidden="true" />
+                  {formatClock(remaining)}
+                </div>
               )}
               {onClock && (
                 <Button size="sm" variant="outline" onClick={autoPick}>

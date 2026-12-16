@@ -4154,6 +4154,11 @@ phone tab bar's Menu (no `tabBarSlot`).
   own ESPN settings: 14 teams, full PPR, one QB, QB/2RB/2WR/TE/FLEX/D/ST/K and
   four bench slots, so 13 rounds. Each can still be changed before the draft;
   if the league changes them, change `LEAGUE_DRAFT`.
+- **The viewer has a pick clock**, 1:30 by default (1:00, 2:00 or off in
+  setup), stored on the draft as `clock`. It is a deadline, set afresh each
+  time the viewer comes on the clock (undo and resume included), so a tab the
+  browser throttles still expires on time; at zero the computer makes the
+  viewer's pick by the same rule as Auto-pick.
 - **No database, no query keys.** The draft is component state, mirrored to
   `localStorage` (`mockdraft:2027`) so a reload resumes it; every storage call
   is wrapped, as in `pickDraft.js`.
