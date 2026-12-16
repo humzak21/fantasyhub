@@ -20,6 +20,13 @@ const SUPERFLEX_ELIGIBLE = ['QB', 'RB', 'WR', 'TE'];
  * The league's own lineup, QB/2RB/2WR/TE/FLEX/D/ST/K (see CLAUDE.md, "The power
  * ranking is roster-aware"), with an optional superflex slot.
  */
+
+/**
+ * The league's own draft, read from ESPN's league settings on 2026-12-15:
+ * fourteen teams, full PPR (a reception is a point), one QB, and four bench
+ * slots. The IR slot is not drafted. A new draft starts from these.
+ */
+export const LEAGUE_DRAFT = Object.freeze({ teams: 14, scoring: 'ppr', superflex: false, bench: 4 });
 export function lineupSlots({ superflex = false } = {}) {
   const slots = [
     { id: 'QB', label: 'QB', eligible: ['QB'] },
@@ -35,7 +42,13 @@ export function lineupSlots({ superflex = false } = {}) {
   return slots;
 }
 
-export function normalizeSettings({ teams = 14, slot = 1, scoring = 'ppr', superflex = false, bench = 7 } = {}) {
+export function normalizeSettings({
+  teams = LEAGUE_DRAFT.teams,
+  slot = 1,
+  scoring = LEAGUE_DRAFT.scoring,
+  superflex = LEAGUE_DRAFT.superflex,
+  bench = LEAGUE_DRAFT.bench
+} = {}) {
   const size = Math.min(14, Math.max(4, Math.round(teams)));
   const sf = Boolean(superflex);
   const benchSize = Math.min(8, Math.max(4, Math.round(bench)));

@@ -16,6 +16,7 @@ import { getPositionColor } from '../../utils/positionColors';
 import { cn } from '../../lib/utils';
 import { useLeagueData } from '../../../hooks/queries/index.js';
 import {
+  LEAGUE_DRAFT,
   SCORING,
   buildBoard,
   gradeTeams,
@@ -104,7 +105,7 @@ function PlayerLine({ player }) {
   );
 }
 
-function Setup({ teamCount, initial, onStart, saved, onResume }) {
+function Setup({ initial, onStart, saved, onResume }) {
   const [teams, setTeams] = useState(initial.teams);
   const [slot, setSlot] = useState(String(initial.slot));
   const [scoring, setScoring] = useState(initial.scoring);
@@ -144,7 +145,7 @@ function Setup({ teamCount, initial, onStart, saved, onResume }) {
               <SelectContent>
                 {[8, 10, 12, 14].map((n) => (
                   <SelectItem key={n} value={String(n)}>
-                    {n} teams{n === teamCount ? ' (league)' : ''}
+                    {n} teams
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -204,6 +205,9 @@ function Setup({ teamCount, initial, onStart, saved, onResume }) {
           </label>
         </div>
         <p className="text-xs text-muted-foreground">
+          Set to the league&apos;s own draft: {LEAGUE_DRAFT.teams} teams, {SCORING[LEAGUE_DRAFT.scoring].label}, one QB,{' '}
+          {LEAGUE_DRAFT.bench} bench spots. Change any of them for a different mock.
+          <br />
           Lineup: {lineupSlots({ superflex }).map((s) => s.label).join(', ')}, plus {bench} bench.{' '}
           {lineupSlots({ superflex }).length + bench} rounds.
         </p>
@@ -583,8 +587,7 @@ export default function MockDraftPage() {
 
       {!draft && (
         <Setup
-          teamCount={leagueTeams.length || null}
-          initial={normalizeSettings({ teams: leagueTeams.length === 14 ? 14 : 12 })}
+          initial={normalizeSettings(LEAGUE_DRAFT)}
           saved={saved}
           onResume={() => setDraft(saved)}
           onStart={start}

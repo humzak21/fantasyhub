@@ -36,12 +36,15 @@ describe('the player pool', () => {
 });
 
 describe('settings and order', () => {
-  it("defaults to this league's lineup: nine starters and seven on the bench", () => {
+  it("defaults to this league's draft: 14 teams, PPR, one QB, nine starters and four on the bench", () => {
     const s = normalizeSettings();
     expect(s.teams).toBe(14);
+    expect(s.scoring).toBe('ppr');
+    expect(s.superflex).toBe(false);
+    expect(s.bench).toBe(4);
     expect(lineupSlots(s).map((x) => x.id)).toEqual(['QB', 'RB1', 'RB2', 'WR1', 'WR2', 'TE', 'FLEX', 'DST', 'K']);
-    expect(s.rounds).toBe(16);
-    expect(normalizeSettings({ superflex: true }).rounds).toBe(17);
+    expect(s.rounds).toBe(13);
+    expect(normalizeSettings({ superflex: true }).rounds).toBe(14);
   });
 
   it('snakes', () => {

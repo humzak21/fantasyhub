@@ -4141,8 +4141,10 @@ phone tab bar's Menu (no `tabBarSlot`).
   board per format (half-PPR and standard come from receptions; outside PPR
   one-QB half the weight goes to value over replacement), the computer's pick
   (kicker and D/ST in the last two rounds only, caps on QBs and TEs), the best
-  lineup and the grades. The lineup is the league's own,
-  QB/2RB/2WR/TE/FLEX/D/ST/K, with an optional superflex slot.
+  lineup and the grades. A new draft starts from `LEAGUE_DRAFT`, the league's
+  own ESPN settings: 14 teams, full PPR, one QB, QB/2RB/2WR/TE/FLEX/D/ST/K and
+  four bench slots, so 13 rounds. Each can still be changed before the draft;
+  if the league changes them, change `LEAGUE_DRAFT`.
 - **No database, no query keys.** The draft is component state, mirrored to
   `localStorage` (`mockdraft:2027`) so a reload resumes it; every storage call
   is wrapped, as in `pickDraft.js`.
