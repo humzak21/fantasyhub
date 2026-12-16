@@ -4127,6 +4127,29 @@ change on. MFA for the admin accounts would turn a `league_admins` row into
 something a phished password does not unlock — `is_admin()` could then also
 require `auth.jwt() ->> 'aal' = 'aal2'`.
 
+### The mock draft is a board in a file, and writes nothing
+
+`/mockdraft` (`src/components/mockdraft/MockDraftPage.jsx`) is a 2027 snake
+draft against computer teams. Open to everyone, `weekAware: false`, and in the
+phone tab bar's Menu (no `tabBarSlot`).
+
+- **The board is `mockdraft/playerPool2027.js`, written by hand** on
+  2026-12-15 from public rankings (sources in the file and the page footer):
+  a PPR one-QB order with projected points and receptions. Refreshing it means
+  editing that file; nothing syncs it. Rookies have `team: null` and a college.
+- **`utils/mockDraft.js` is the rules, pure and tested**: snake order, the
+  board per format (half-PPR and standard come from receptions; outside PPR
+  one-QB half the weight goes to value over replacement), the computer's pick
+  (kicker and D/ST in the last two rounds only, caps on QBs and TEs), the best
+  lineup and the grades. The lineup is the league's own,
+  QB/2RB/2WR/TE/FLEX/D/ST/K, with an optional superflex slot.
+- **No database, no query keys.** The draft is component state, mirrored to
+  `localStorage` (`mockdraft:2027`) so a reload resumes it; every storage call
+  is wrapped, as in `pickDraft.js`.
+- **Computer teams take the league's names only when the viewer may see
+  them** (`getMaskedTeamName` returning the real name); otherwise "Team N",
+  because a masked uuid on a draft board says nothing.
+
 ## Development Notes
 
 - Built with Vite for fast development and optimized builds

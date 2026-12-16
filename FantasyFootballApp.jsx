@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { House, Calendar, BarChart3, Users, Target, Award, TrendingUp, History, Flame, Settings, Bell, UserRound } from 'lucide-react';
+import { House, Calendar, BarChart3, Users, Target, Award, TrendingUp, History, Flame, Settings, Bell, UserRound, ListOrdered } from 'lucide-react';
 import {
   useLeagueData,
   useLeagueMutations,
@@ -68,6 +68,7 @@ const LeagueHistoryManager = lazy(() => import('./src/components/history/LeagueH
 const TakesManager = lazy(() => import('./src/components/takes/TakesManager.jsx'));
 const AlertsPage = lazy(() => import('./src/components/alerts/AlertsPage.jsx'));
 const ProfilePage = lazy(() => import('./src/components/profile/ProfilePage.jsx'));
+const MockDraftPage = lazy(() => import('./src/components/mockdraft/MockDraftPage.jsx'));
 const UserSettingsPage = lazy(() =>
   import('./src/components/auth/UserSettingsPage.jsx').then((m) => ({ default: m.UserSettingsPage }))
 );
@@ -302,6 +303,11 @@ const FantasyFootballApp = () => {
       // Awards: approved members only, and then the release rules above
       // still decide.
       { id: 'awards', label: 'Awards', icon: Award, requiresSeason: true, requiresAuth: false, customAccess: isApproved && awardsAccessible },
+      // A 2027 mock draft against computer teams, from a hand-written board
+      // (`mockdraft/playerPool2027.js`). It reads nothing week-specific and
+      // writes nothing, so it is open to everyone, like Statistics, and the
+      // week control is hidden while it is open.
+      { id: 'mockdraft', label: 'Mock Draft', shortLabel: 'Mock', icon: ListOrdered, requiresSeason: false, requiresAuth: false, weekAware: false },
       // Settings is a tab — same route table, same guard, same shell — but
       // not a nav item: `inNav: false` keeps it out of the header list and
       // the phone tab bar. From lg the cog beside the account control
@@ -771,6 +777,12 @@ const FantasyFootballApp = () => {
                     activeSeason={activeSeason}
                   />
                 </div>
+              </ErrorBoundary>
+            )}
+
+            {activeTab === 'mockdraft' && (
+              <ErrorBoundary key="mockdraft-error-boundary">
+                <MockDraftPage />
               </ErrorBoundary>
             )}
 
