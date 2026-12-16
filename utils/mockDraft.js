@@ -153,9 +153,68 @@ function countByPos(roster) {
 }
 
 /**
- * The player a computer team takes: the best of the board's next few, nudged
- * by what the roster already holds and a little noise, so two drafts do not go
- * the same way. `random` is injectable so a test can fix it.
+ * The starting slots a roster has not filled yet, and which positions would
+ * fill one. The flex counts as filled by any back, receiver or tight end past
+ * the fixed slots.
+ */
+export function startingNeeds(counts, superflex = false) {
+  const fixed = { QB: 1, RB: 2, WR: 2, TE: 1 };
+  const short = {};
+  let extra = 0;
+  for (const pos of ['RB', 'WR', 'TE']) {
+    short[pos] = Math.max(0, fixed[pos] - counts[pos]);
+    extra += Math.max(0, counts[pos] - fixed[pos]);
+  }
+  short.QB = Math.max(0, fixed.QB - counts.QB);
+  const flex = extra >= 1 ? 0 : 1;
+  let sflex = 0;
+  if (superflex) sflex = counts.QB >= 2 || extra >= 2 ? 0 : 1;
+  const total = short.QB + short.RB + short.WR + short.TE + flex + sflex;
+  return {
+    total,
+    fills: (pos) =>
+      short[pos] > 0 ||
+      (flex > 0 && FLEX_ELIGIBLE.includes(pos)) ||
+      (sflex > 0 && SUPERFLEX_ELIGIBLE.includes(pos))
+  };
+}
+
+/** A normal draw, Box-Muller over the given uniform source. */
+function gaussian(random) {
+  const u = Math.max(random(), 1e-9);
+  const v = random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+const LEANS = ['RB', 'WR', 'QB', 'TE', null, null, null];
+
+/**
+ * Each computer team's habits for one draft: maybe a position it leans
+ * toward early, maybe a soft spot for rookies. Seeded, so a resumed draft
+ * keeps the same personalities.
+ */
+export function teamProfiles(teams, seed) {
+  const random = seededRandom(seed);
+  return Array.from({ length: teams }, () => ({
+    lean: LEANS[Math.floor(random() * LEANS.length)],
+    rookieLean: random() < 0.3
+  }));
+}
+
+/**
+ * How far past ADP a computer team will reach, in board places, at an overall
+ * pick from 1. Three places early, about a round by the end of a long draft.
+ */
+export function reachLimit(pickNumber) {
+  return 3 + Math.round(pickNumber * 0.12);
+}
+
+/**
+ * The player a computer team takes. Educated randomness: each candidate's ADP
+ * wobbles by a normal draw that widens as the draft goes on, the team's lean
+ * nudges its position up, and the roster's needs push and pull. Nobody is
+ * taken more than `reachLimit` places before his ADP, so a pick can surprise
+ * but never shock. `random` is injectable so a test can fix it.
  *
  * - One kicker and one defense each, in the last two rounds, and taken there
  *   for certain if still missing.
@@ -163,10 +222,11 @@ function countByPos(roster) {
  *   never taken there. Superflex teams want two early and stop at three.
  * - A second tight end waits until round 8; a third is never taken.
  */
-export function chooseCpuPick({ board, taken, roster, round, settings, random = Math.random }) {
-  const { rounds, superflex } = settings;
+export function chooseCpuPick({ board, taken, roster, round, pick = null, settings, random = Math.random, profile = null }) {
+  const { rounds, superflex, teams } = settings;
   const counts = countByPos(roster);
   const left = rounds - round + 1;
+  const pickNumber = (pick ?? (round - 1) * teams) + 1;
   const missingSpecial = ['K', 'DST'].filter((pos) => counts[pos] === 0);
 
   const available = board.filter((p) => !taken.has(p.id));
@@ -178,35 +238,58 @@ export function chooseCpuPick({ board, taken, roster, round, settings, random = 
   }
 
   // A position the roster is full at is not a candidate at all, so a late
-  // round whose next twelve names are quarterbacks still finds a receiver.
+  // round whose next names are quarterbacks still finds a receiver.
+  // With a short bench every remaining pick may be spoken for: once the
+  // skill picks left only cover the starting slots still empty, a pick must
+  // fill one of them.
+  const need = startingNeeds(counts, superflex);
+  const skillLeft = left - missingSpecial.length;
+  const mustFill = skillLeft <= need.total;
   const blocked = (pos) =>
     ((pos === 'K' || pos === 'DST') && (counts[pos] > 0 || left > 2)) ||
     (pos === 'QB' && counts.QB >= (superflex ? 3 : 2)) ||
-    (pos === 'TE' && counts.TE >= 2);
+    (pos === 'TE' && counts.TE >= 2) ||
+    (mustFill && SKILL_POSITIONS.includes(pos) && !need.fills(pos));
+
+  // Kickers and defenses sit at the bottom of the board, so in the rounds they
+  // are allowed the best one left at each competes as if his ADP were this pick.
+  const limit = pickNumber + reachLimit(pickNumber);
   const candidates = [];
+  let skill = 0;
+  const specials = new Set();
   for (const p of available) {
-    if (candidates.length >= 12) break;
-    if (!blocked(p.pos)) candidates.push(p);
+    if (blocked(p.pos)) continue;
+    if (p.pos === 'K' || p.pos === 'DST') {
+      if (specials.has(p.pos)) continue;
+      specials.add(p.pos);
+      candidates.push({ p, adp: pickNumber + 0.5 });
+    } else if (skill < 15 && (p.adp <= limit || skill === 0)) {
+      skill += 1;
+      candidates.push({ p, adp: p.adp });
+    }
   }
   if (candidates.length === 0) return available[0];
 
-  const noise = 2 + round * 0.35;
+  const spread = 1.5 + pickNumber * 0.05;
   let best = null;
   let bestScore = Infinity;
-  candidates.forEach((p, index) => {
-    let penalty = 0;
-    if (p.pos === 'QB' && !superflex && counts.QB === 1 && round < 9) penalty += 30;
-    if (p.pos === 'QB' && superflex && counts.QB === 2 && round < 10) penalty += 25;
-    if (p.pos === 'TE' && counts.TE === 1 && round < 8) penalty += 20;
-    if ((p.pos === 'RB' || p.pos === 'WR') && counts[p.pos] >= 6) penalty += 12;
+  for (const { p, adp } of candidates) {
+    let value = adp + gaussian(random) * spread;
+    if (p.pos === 'QB' && !superflex && counts.QB === 1 && round < 9) value += 30;
+    if (p.pos === 'QB' && superflex && counts.QB === 2 && round < 10) value += 25;
+    if (p.pos === 'TE' && counts.TE === 1 && round < 8) value += 20;
+    if ((p.pos === 'RB' || p.pos === 'WR') && counts[p.pos] >= 6) value += 12;
     // A slot with nobody in it late in the draft gets filled.
-    if (counts[p.pos] === 0 && SKILL_POSITIONS.includes(p.pos) && left <= 5) penalty -= 15;
-    const value = index + penalty + random() * noise;
+    if (counts[p.pos] === 0 && SKILL_POSITIONS.includes(p.pos) && left <= 5) value -= 15;
+    if (profile?.lean === p.pos && round <= 8 && counts[p.pos] < 3) value -= spread * 0.8;
+    if (profile?.rookieLean && p.rookie) value -= spread * 0.6;
+    // Never reach past the limit, whatever the noise and leans say.
+    if (adp > limit) value += 1000;
     if (value < bestScore) {
       bestScore = value;
       best = p;
     }
-  });
+  }
   return best;
 }
 
@@ -254,10 +337,13 @@ export function seededRandom(seed) {
 
 /**
  * Plays computer picks from `picks.length` until it is the viewer's turn or
- * the draft is over. Returns the new pick list.
+ * the draft is over. Returns the new pick list. With a `seed`, every pick has
+ * its own seeded draw and every team its profile, so a draft resumed from
+ * storage carries on exactly as it would have; without one, `random` is used.
  */
-export function runCpuPicks({ board, picks, settings, userTeam, random = Math.random, limit = Infinity }) {
+export function runCpuPicks({ board, picks, settings, userTeam, seed = null, random = Math.random, limit = Infinity }) {
   const order = snakeOrder(settings.teams, settings.rounds);
+  const profiles = seed === null ? [] : teamProfiles(settings.teams, seed);
   const next = [...picks];
   const taken = new Set(next.map((p) => p.playerId));
   const byId = new Map(board.map((p) => [p.id, p]));
@@ -266,11 +352,34 @@ export function runCpuPicks({ board, picks, settings, userTeam, random = Math.ra
     const team = order[next.length];
     const roster = next.filter((p) => p.team === team).map((p) => byId.get(p.playerId));
     const round = Math.floor(next.length / settings.teams) + 1;
-    const choice = chooseCpuPick({ board, taken, roster, round, settings, random });
+    const draw = seed === null ? random : seededRandom(seed * 7919 + next.length * 104729 + 17);
+    const choice = chooseCpuPick({
+      board,
+      taken,
+      roster,
+      round,
+      pick: next.length,
+      settings,
+      random: draw,
+      profile: profiles[team] ?? null
+    });
     if (!choice) break;
     next.push({ team, playerId: choice.id });
     taken.add(choice.id);
     made += 1;
   }
   return next;
+}
+
+/**
+ * The picks still to come, from the one on the clock: overall index, label,
+ * the team (0-based) and whether it is the viewer's.
+ */
+export function upcomingPicks({ settings, made, userTeam, count = Infinity }) {
+  const order = snakeOrder(settings.teams, settings.rounds);
+  const out = [];
+  for (let i = made; i < order.length && out.length < count; i += 1) {
+    out.push({ index: i, ...pickLabel(i, settings.teams), team: order[i], mine: order[i] === userTeam });
+  }
+  return out;
 }

@@ -9,6 +9,9 @@ import {
   lineupSlots,
   normalizeSettings,
   pickLabel,
+  reachLimit,
+  teamProfiles,
+  upcomingPicks,
   runCpuPicks,
   seededRandom,
   setLineup,
@@ -133,5 +136,59 @@ describe('lineups and grades', () => {
     expect(graded[0].grade).toBe('A+');
     const flex = graded[0].starters.find((s) => s.slot.id === 'FLEX');
     expect(['RB', 'WR', 'TE']).toContain(flex.player.pos);
+  });
+});
+
+describe('educated randomness', () => {
+  const settings = normalizeSettings();
+  const board = buildBoard(PLAYER_POOL, settings);
+  const byId = new Map(board.map((p) => [p.id, p]));
+
+  it('replays a seed exactly and varies across seeds', () => {
+    const a = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed: 42 });
+    const b = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed: 42 });
+    const c = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed: 43 });
+    expect(b).toEqual(a);
+    const firstThree = (picks) => picks.slice(0, settings.teams * 3).map((p) => p.playerId).join();
+    expect(firstThree(c)).not.toBe(firstThree(a));
+  });
+
+  it('resumes a seeded draft where it stopped', () => {
+    const whole = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed: 9 });
+    const half = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed: 9, limit: 40 });
+    expect(runCpuPicks({ board, picks: half, settings, userTeam: -1, seed: 9 })).toEqual(whole);
+  });
+
+  it('reaches past the limit only to fill a starting slot, and rarely', () => {
+    let skillPicks = 0;
+    let reaches = 0;
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const picks = runCpuPicks({ board, picks: [], settings, userTeam: -1, seed });
+      picks.forEach((pick, i) => {
+        const p = byId.get(pick.playerId);
+        if (p.pos === 'K' || p.pos === 'DST') return;
+        skillPicks += 1;
+        if (p.adp > i + 1 + reachLimit(i + 1)) {
+          reaches += 1;
+          // A forced reach happens late, when the bench has run out.
+          expect(Math.floor(i / settings.teams) + 1).toBeGreaterThan(settings.rounds - 6);
+        }
+      });
+    }
+    expect(reaches / skillPicks).toBeLessThan(0.02);
+  });
+
+  it('gives teams profiles from the seed', () => {
+    expect(teamProfiles(14, 5)).toEqual(teamProfiles(14, 5));
+    expect(teamProfiles(14, 5)).toHaveLength(14);
+  });
+});
+
+describe('upcoming picks', () => {
+  it('lists the picks to come and marks the viewer\'s', () => {
+    const settings = normalizeSettings({ teams: 4, bench: 4 });
+    const next = upcomingPicks({ settings, made: 2, userTeam: 0, count: 6 });
+    expect(next.map((p) => p.text)).toEqual(['1.03', '1.04', '2.01', '2.02', '2.03', '2.04']);
+    expect(next.filter((p) => p.mine).map((p) => p.text)).toEqual(['2.04']);
   });
 });

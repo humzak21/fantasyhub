@@ -8,7 +8,6 @@ import { Card, CardContent } from '../ui/card';
 import { Input } from '../ui/input';
 import { NflTeamLogo } from '../ui/nfl-team-logo.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Switch } from '../ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { useViewer } from '../../contexts/ViewerContext.jsx';
 import { getMaskedTeamName } from '../../utils/displayNameUtils';
@@ -25,8 +24,11 @@ import {
   pickLabel,
   runCpuPicks,
   setLineup,
-  snakeOrder
+  seededRandom,
+  snakeOrder,
+  upcomingPicks
 } from '../../../utils/mockDraft.js';
+import { resolveViewerTeam } from '../../../utils/viewerTeam.js';
 import { PLAYER_POOL, POOL_AS_OF, POOL_SOURCES } from './playerPool2027.js';
 
 /**
@@ -54,7 +56,7 @@ function readSaved() {
     if (!raw) return null;
     const saved = JSON.parse(raw);
     if (!saved?.settings || !Array.isArray(saved.picks)) return null;
-    return { ...saved, settings: normalizeSettings(saved.settings) };
+    return { ...saved, seed: saved.seed ?? 1, settings: normalizeSettings({ ...saved.settings, superflex: false }) };
   } catch {
     return null;
   }
@@ -109,7 +111,6 @@ function Setup({ initial, onStart, saved, onResume }) {
   const [teams, setTeams] = useState(initial.teams);
   const [slot, setSlot] = useState(String(initial.slot));
   const [scoring, setScoring] = useState(initial.scoring);
-  const [superflex, setSuperflex] = useState(initial.superflex);
   const [bench, setBench] = useState(initial.bench);
 
   const slotOptions = ['random', ...Array.from({ length: teams }, (_, i) => String(i + 1))];
@@ -117,7 +118,7 @@ function Setup({ initial, onStart, saved, onResume }) {
 
   const start = () => {
     const pick = effectiveSlot === 'random' ? 1 + Math.floor(Math.random() * teams) : Number(effectiveSlot);
-    onStart(normalizeSettings({ teams, slot: pick, scoring, superflex, bench }));
+    onStart(normalizeSettings({ teams, slot: pick, scoring, superflex: false, bench }));
   };
 
   const field = 'flex flex-col gap-1.5 text-sm';
@@ -135,7 +136,7 @@ function Setup({ initial, onStart, saved, onResume }) {
             </Button>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <label className={field}>
             <span className="text-muted-foreground">Teams</span>
             <Select value={String(teams)} onValueChange={(v) => setTeams(Number(v))}>
@@ -196,20 +197,13 @@ function Setup({ initial, onStart, saved, onResume }) {
               </SelectContent>
             </Select>
           </label>
-          <label className={cn(field, 'col-span-2 md:col-span-1')}>
-            <span className="text-muted-foreground">Superflex</span>
-            <span className="flex h-9 items-center gap-2">
-              <Switch checked={superflex} onCheckedChange={setSuperflex} aria-label="Superflex" />
-              <span className="text-xs text-muted-foreground">{superflex ? 'QB in the flex' : 'One QB'}</span>
-            </span>
-          </label>
         </div>
         <p className="text-xs text-muted-foreground">
           Set to the league&apos;s own draft: {LEAGUE_DRAFT.teams} teams, {SCORING[LEAGUE_DRAFT.scoring].label}, one QB,{' '}
           {LEAGUE_DRAFT.bench} bench spots. Change any of them for a different mock.
           <br />
-          Lineup: {lineupSlots({ superflex }).map((s) => s.label).join(', ')}, plus {bench} bench.{' '}
-          {lineupSlots({ superflex }).length + bench} rounds.
+          Lineup: {lineupSlots().map((s) => s.label).join(', ')}, plus {bench} bench.{' '}
+          {lineupSlots().length + bench} rounds.
         </p>
         <Button size="lg" className="w-full sm:w-auto" onClick={start}>
           Start draft
@@ -374,6 +368,80 @@ function BoardPanel({ picks, settings, teamNames, byId, userTeam }) {
   );
 }
 
+function UpcomingPanel({ picks, settings, teamNames, byId, userTeam }) {
+  const upcoming = useMemo(
+    () => upcomingPicks({ settings, made: picks.length, userTeam }),
+    [settings, picks.length, userTeam]
+  );
+  const mine = upcoming.filter((p) => p.mine);
+  const shown = upcoming.slice(0, settings.teams * 2);
+  // What each team already holds, so a reader can guess what it is after.
+  const holdings = useMemo(() => {
+    const counts = teamNames.map(() => ({ QB: 0, RB: 0, WR: 0, TE: 0 }));
+    for (const pick of picks) {
+      const p = byId.get(pick.playerId);
+      if (p && counts[pick.team][p.pos] !== undefined) counts[pick.team][p.pos] += 1;
+    }
+    return counts;
+  }, [picks, byId, teamNames]);
+
+  if (upcoming.length === 0) return <p className="text-sm text-muted-foreground">Every pick has been made.</p>;
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-border bg-card p-3 text-sm">
+        {mine.length === 0 ? (
+          <span className="text-muted-foreground">You have no picks left.</span>
+        ) : (
+          <>
+            <div>
+              <span className="text-muted-foreground">Your next pick: </span>
+              <span className="font-semibold">{mine[0].text}</span>
+              <span className="text-muted-foreground">
+                {mine[0].index === picks.length ? ' · on the clock now' : ` · in ${mine[0].index - picks.length} picks`}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {mine.map((p) => (
+                <span key={p.index} className="rounded bg-primary/15 px-1.5 py-0.5 text-xs font-semibold tabular text-primary">
+                  {p.text}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+      <ul className="overflow-hidden rounded-lg border border-border">
+        {shown.map((p, i) => {
+          const held = holdings[p.team];
+          return (
+            <li
+              key={p.index}
+              className={cn(
+                'flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0',
+                p.mine && 'bg-primary/10',
+                i === 0 && 'ring-2 ring-inset ring-primary'
+              )}
+            >
+              <span className="w-10 shrink-0 tabular text-muted-foreground">{p.text}</span>
+              <span className={cn('min-w-0 flex-1 truncate', p.mine ? 'font-semibold text-primary' : 'font-medium')}>
+                {teamNames[p.team]}
+                {p.mine ? ' (you)' : ''}
+              </span>
+              <span className="shrink-0 text-xs tabular text-muted-foreground">
+                QB {held.QB} · RB {held.RB} · WR {held.WR} · TE {held.TE}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {upcoming.length > shown.length && (
+        <p className="text-xs text-muted-foreground">Showing the next two rounds of {upcoming.length} picks left.</p>
+      )}
+    </div>
+  );
+}
+
 function LineupList({ lineup }) {
   return (
     <div className="space-y-4">
@@ -432,6 +500,7 @@ function ResultsPanel({ graded, teamNames, userTeam }) {
               <span className="w-6 text-right tabular-nums text-muted-foreground">{row.place}</span>
               <span className="min-w-0 flex-1 truncate font-medium">
                 {teamNames[row.team]}
+                {row.team === userTeam && teamNames[row.team] !== 'You' ? ' (you)' : ''}
               </span>
               <span className="tabular-nums text-muted-foreground">{Math.round(row.total)}</span>
               <span className="w-8 text-right font-display text-lg font-semibold">{row.grade}</span>
@@ -467,22 +536,31 @@ export default function MockDraftPage() {
   const done = settings ? picks.length >= order.length : false;
   const onClock = settings ? !done && order[picks.length] === userTeam : false;
 
+  // The league's own teams take the seats, shuffled into a draft order of
+  // this draft's own. The viewer's team, when they have one, is their seat;
+  // a smaller mock than the league drops teams at random. A viewer who sees
+  // masked names elsewhere gets "Team N", as the masking helpers say.
+  const viewerTeam = useMemo(
+    () => resolveViewerTeam(leagueTeams, user, teamOwnerNames),
+    [leagueTeams, user, teamOwnerNames]
+  );
   const teamNames = useMemo(() => {
     if (!settings) return [];
-    const names = leagueTeams
-      .map((team) => {
-        const shown = getMaskedTeamName(team, user, isAdmin, teamOwnerNames);
-        return shown === team.name ? team.name : null;
-      })
-      .filter(Boolean);
+    const visible = leagueTeams.filter((team) => getMaskedTeamName(team, user, isAdmin, teamOwnerNames) === team.name);
+    const others = visible.filter((team) => team.id !== viewerTeam?.id).map((team) => team.name.trim());
+    const random = seededRandom(draft?.seed ?? 1);
+    for (let i = others.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      [others[i], others[j]] = [others[j], others[i]];
+    }
     let n = 0;
     return Array.from({ length: settings.teams }, (_, t) => {
-      if (t === userTeam) return 'You';
-      const name = names[n];
+      if (t === userTeam) return visible.length > 0 && viewerTeam ? viewerTeam.name.trim() : 'You';
+      const name = others[n];
       n += 1;
       return name ?? `Team ${t + 1}`;
     });
-  }, [settings, leagueTeams, user, isAdmin, teamOwnerNames, userTeam]);
+  }, [settings, leagueTeams, user, isAdmin, teamOwnerNames, userTeam, viewerTeam, draft?.seed]);
 
   // Persist every change; a finished draft stays until a new one starts.
   useEffect(() => {
@@ -497,7 +575,7 @@ export default function MockDraftPage() {
     const step = () =>
       setDraft((d) => {
         if (!d) return d;
-        const next = runCpuPicks({ board, picks: d.picks, settings: d.settings, userTeam, limit: delay === 0 ? Infinity : 1 });
+        const next = runCpuPicks({ board, picks: d.picks, settings: d.settings, userTeam, seed: d.seed, limit: delay === 0 ? Infinity : 1 });
         return next.length === d.picks.length ? d : { ...d, picks: next };
       });
     timer.current = window.setTimeout(step, delay);
@@ -509,7 +587,7 @@ export default function MockDraftPage() {
   }, [done]);
 
   const start = useCallback((s) => {
-    setDraft({ settings: s, picks: [] });
+    setDraft({ settings: s, picks: [], seed: 1 + Math.floor(Math.random() * 2 ** 31) });
     setTab('players');
   }, []);
 
@@ -524,7 +602,7 @@ export default function MockDraftPage() {
   // The computer's rule picks for the viewer: the team on the clock is theirs.
   const autoPick = () => {
     if (!onClock) return;
-    const next = runCpuPicks({ board, picks, settings, userTeam: -1, limit: 1 });
+    const next = runCpuPicks({ board, picks, settings, userTeam: -1, seed: draft.seed, limit: 1 });
     if (next.length > picks.length) setDraft((d) => ({ ...d, picks: next }));
   };
 
@@ -599,7 +677,7 @@ export default function MockDraftPage() {
           <div
             className={cn(
               'sticky top-[calc(3.5rem+1px)] sm:top-[calc(4rem+1px)] z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3',
-              onClock ? 'border-primary/40 bg-primary/10' : 'border-border bg-card'
+              onClock ? 'border-primary/40 bg-[color-mix(in_oklab,var(--primary)_14%,var(--card))]' : 'border-border bg-card'
             )}
           >
             <div className="min-w-0" aria-live="polite">
@@ -609,7 +687,6 @@ export default function MockDraftPage() {
                 <>
                   <div className="text-xs text-muted-foreground">
                     Round {current.round} · pick {current.text} · {settings.teams} teams · {SCORING[settings.scoring].label}
-                    {settings.superflex ? ' · superflex' : ''}
                   </div>
                   <div className={cn('font-display text-lg font-semibold', onClock && 'text-primary')}>
                     {onClock ? "You're on the clock" : `${teamNames[order[picks.length]]} is picking`}
@@ -653,6 +730,7 @@ export default function MockDraftPage() {
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="w-full sm:w-auto">
               <TabsTrigger value="players">Players</TabsTrigger>
+              {!done && <TabsTrigger value="upcoming">Upcoming</TabsTrigger>}
               <TabsTrigger value="board">Board</TabsTrigger>
               <TabsTrigger value="team">My team</TabsTrigger>
               {done && <TabsTrigger value="results">Results</TabsTrigger>}
@@ -660,6 +738,11 @@ export default function MockDraftPage() {
             <TabsContent value="players" className="mt-4">
               <PlayersPanel available={available} onDraft={draftPlayer} onClock={onClock} settings={settings} />
             </TabsContent>
+            {!done && (
+              <TabsContent value="upcoming" className="mt-4">
+                <UpcomingPanel picks={picks} settings={settings} teamNames={teamNames} byId={byId} userTeam={userTeam} />
+              </TabsContent>
+            )}
             <TabsContent value="board" className="mt-4">
               <BoardPanel picks={picks} settings={settings} teamNames={teamNames} byId={byId} userTeam={userTeam} />
             </TabsContent>
