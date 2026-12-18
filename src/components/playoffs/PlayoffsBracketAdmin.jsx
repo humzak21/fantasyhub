@@ -6,6 +6,7 @@ import { Users, Trophy, Settings, Clock, CheckCircle2, EyeOff } from 'lucide-rea
 import { describeBracketWindow, BRACKET_MODES } from './bracketWindow.js';
 import { getMaskedTeamName } from '../../utils/displayNameUtils';
 import { getDb } from '../../../services/db/index.js';
+import SubmissionBrackets from './SubmissionBrackets';
 
 const PlayoffsBracketAdmin = ({
     season,
@@ -15,7 +16,9 @@ const PlayoffsBracketAdmin = ({
     onUpdate,
     loading = false,
     teamOwnerNames = [],
-    playoffGames = []
+    playoffGames = [],
+    seedByTeamId = null,
+    standingsRows = undefined
 }) => {
     const [releasing, setReleasing] = useState(false);
     const [savingMode, setSavingMode] = useState(null);
@@ -291,77 +294,19 @@ const PlayoffsBracketAdmin = ({
                         User Submissions ({uniqueUsers})
                     </CardTitle>
                     <CardDescription>
-                        All bracket picks submitted by users
+                        Open a member to see their picks in the bracket, round by round
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    {uniqueUsers === 0 ? (
-                        <div className="text-center py-8 text-muted-foreground">
-                            <Users className="h-12 w-12 mx-auto mb-4" />
-                            <p>No submissions yet.</p>
-                        </div>
-                    ) : (
-                        <div className="space-y-4">
-                            {Object.entries(picksByUser).map(([userId, userData]) => {
-                                const correctPicks = userData.picks.filter(p => p.isCorrect).length;
-                                const totalUserPicks = userData.picks.length;
-                                // Find championship pick to display point total
-                                const championshipPick = userData.picks.find(p => p.matchupId === 'championship');
-
-                                return (
-                                    <div key={userId} className="border rounded-lg p-4">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center">
-                                                    <Users className="h-4 w-4 text-primary" />
-                                                </div>
-                                                <div>
-                                                    <div className="font-medium">{userData.displayName}</div>
-                                                    <div className="text-sm text-muted-foreground">
-                                                        {totalUserPicks} picks submitted
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-2">
-                                                {championshipPick?.championshipPointTotal && (
-                                                    <Badge variant="outline" className="bg-yellow-50 border-yellow-300">
-                                                        <Trophy className="h-3 w-3 mr-1" />
-                                                        {championshipPick.championshipPointTotal} pts
-                                                    </Badge>
-                                                )}
-                                                {bracketStatus?.resultsReleased && (
-                                                    <Badge variant="outline">
-                                                        {correctPicks}/{totalUserPicks} correct
-                                                    </Badge>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                                            {userData.picks.map((pick) => (
-                                                <div
-                                                    key={pick.id}
-                                                    className={`text-sm p-2 rounded border ${pick.isCorrect === true
-                                                        ? 'bg-green-50 border-green-200'
-                                                        : pick.isCorrect === false
-                                                            ? 'bg-red-50 border-red-200'
-                                                            : 'bg-muted/50'
-                                                        }`}
-                                                >
-                                                    <div className="text-xs text-muted-foreground mb-1">
-                                                        {pick.matchupId}
-                                                    </div>
-                                                    <div className="font-medium truncate">
-                                                        {pick.predictedWinner?.name || 'Unknown'}
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
+                    <SubmissionBrackets
+                        picksByUser={picksByUser}
+                        season={season}
+                        playoffGames={playoffGames}
+                        bracketStatus={bracketStatus}
+                        seedByTeamId={seedByTeamId}
+                        standingsRows={standingsRows}
+                        teamOwnerNames={teamOwnerNames}
+                    />
                 </CardContent>
             </Card>
 
