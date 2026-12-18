@@ -4150,6 +4150,47 @@ change on. MFA for the admin accounts would turn a `league_admins` row into
 something a phished password does not unlock — `is_admin()` could then also
 require `auth.jwt() ->> 'aal' = 'aal2'`.
 
+### The mock draft is a board in a file, and writes nothing
+
+`/mockdraft` (`src/components/mockdraft/MockDraftPage.jsx`) is a 2027 snake
+draft against computer teams. Open to everyone, `weekAware: false`, and in the
+phone tab bar's Menu (no `tabBarSlot`).
+
+- **The board is `mockdraft/playerPool2027.js`, written by hand** on
+  2026-12-15 from public rankings (sources in the file and the page footer):
+  a PPR one-QB order with projected points and receptions. Refreshing it means
+  editing that file; nothing syncs it. Rookies have `team: null` and a college.
+- **`utils/mockDraft.js` is the rules, pure and tested**: snake order, the
+  board per format (half-PPR and standard come from receptions), the
+  computer's pick, the upcoming picks, the best lineup and the grades.
+- **A computer pick is educated randomness, and seeded.** Each candidate's ADP
+  wobbles by a normal draw that widens through the draft, each team gets a
+  lean for the draft (a position early, or rookies; `teamProfiles`), and
+  roster needs push and pull: kicker and D/ST in the last two rounds only, a
+  second QB not before round 9, a second TE not before round 8, and once the
+  picks left only cover the empty starting slots (`startingNeeds`), a pick
+  fills one. Nobody is taken more than `reachLimit` places ahead of his ADP
+  unless a starting slot forces it, late. Every pick draws from the draft's
+  `seed`, so a draft resumed from storage carries on as it would have, and two
+  drafts differ. `superflex` stays in the rules but the page offers no switch:
+  the league plays one QB. A new draft starts from `LEAGUE_DRAFT`, the league's
+  own ESPN settings: 14 teams, full PPR, one QB, QB/2RB/2WR/TE/FLEX/D/ST/K and
+  four bench slots, so 13 rounds. Each can still be changed before the draft;
+  if the league changes them, change `LEAGUE_DRAFT`.
+- **The viewer has a pick clock**, 1:30 by default (1:00, 2:00 or off in
+  setup), stored on the draft as `clock`. It is a deadline, set afresh each
+  time the viewer comes on the clock (undo and resume included), so a tab the
+  browser throttles still expires on time; at zero the computer makes the
+  viewer's pick by the same rule as Auto-pick.
+- **No database, no query keys.** The draft is component state, mirrored to
+  `localStorage` (`mockdraft:2027`) so a reload resumes it; every storage call
+  is wrapped, as in `pickDraft.js`.
+- **The seats are the league's own teams**, the active season's, shuffled
+  into each draft's order by its seed; the viewer's team (`resolveViewerTeam`)
+  is their seat. Names go through `getMaskedTeamName` like everywhere else:
+  a viewer who sees masked names gets "Team N", because a masked uuid on a
+  draft board says nothing.
+
 ## Development Notes
 
 - Built with Vite for fast development and optimized builds
