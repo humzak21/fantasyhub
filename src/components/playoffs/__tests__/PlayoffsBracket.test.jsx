@@ -300,3 +300,66 @@ describe('a projected bracket', () => {
     expect(screen.queryByText('Projected bracket')).not.toBeInTheDocument();
   });
 });
+
+describe('the 2026 consolation round', () => {
+  // Seeds 7-14, unseeded by the RPC, so the canonical sort numbers them.
+  const rest = ['Golf', 'Hotel', 'India', 'Juliet', 'Kilo', 'Lima', 'Mike', 'November'].map(
+    (name, index) => ({
+      id: `c${index + 7}`,
+      name,
+      owner: `${name} owner`,
+      playoffSeed: null,
+      wins: 6 - Math.floor(index / 2),
+      losses: 8 + Math.floor(index / 2),
+      winPercentage: (6 - Math.floor(index / 2)) / 14,
+      pointsFor: 900 - index,
+      pointsAgainst: 900
+    })
+  );
+  const C = Object.fromEntries(rest.map((team) => [team.name, team]));
+  const consolationGame = (id, team1, team2, slot) => ({
+    ...game(id, 'playoff_consolation_quarterfinals', 15, team1, team2),
+    slot
+  });
+
+  // The slots 2026 was saved with: 13v14 on top, 7v8 at the bottom.
+  const reversed = [
+    consolationGame('con-13', C.Mike, C.November, 0),
+    consolationGame('con-9', C.India, C.Juliet, 1),
+    consolationGame('con-11', C.Kilo, C.Lima, 2),
+    consolationGame('con-7', C.Golf, C.Hotel, 3)
+  ];
+
+  const consolationOrder = () =>
+    screen
+      .getAllByRole('radiogroup')
+      .map((group) => ['Golf', 'India', 'Kilo', 'Mike'].find((name) => group.textContent.includes(name)))
+      .filter(Boolean);
+
+  it('puts 7v8 on top whatever slots were saved', () => {
+    render(
+      <PlayoffsBracket
+        {...baseProps}
+        season={season(2026)}
+        playoffGames={[...seededGames, ...reversed]}
+        seedByTeamId={seedByTeamId}
+        standingsRows={[...standingsRows, ...rest]}
+      />
+    );
+
+    expect(consolationOrder().slice(0, 4)).toEqual(['Golf', 'India', 'Kilo', 'Mike']);
+  });
+
+  it('keeps a 2025 bracket in its saved slots', () => {
+    render(
+      <PlayoffsBracket
+        {...baseProps}
+        season={season(2025)}
+        playoffGames={[...legacyGames, ...reversed]}
+        standingsRows={[...standingsRows, ...rest]}
+      />
+    );
+
+    expect(consolationOrder().slice(0, 4)).toEqual(['Mike', 'India', 'Kilo', 'Golf']);
+  });
+});

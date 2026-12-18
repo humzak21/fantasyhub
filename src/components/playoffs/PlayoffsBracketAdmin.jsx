@@ -6,6 +6,8 @@ import { Users, Trophy, Settings, Clock, CheckCircle2, EyeOff } from 'lucide-rea
 import { describeBracketWindow, BRACKET_MODES } from './bracketWindow.js';
 import { getMaskedTeamName } from '../../utils/displayNameUtils';
 import { getDb } from '../../../services/db/index.js';
+import { usesSeededPlayoffs } from '../../../utils/playoffSeeding.js';
+import { orderConsolationRound1 } from '../../../utils/projectedBracket.js';
 
 const PlayoffsBracketAdmin = ({
     season,
@@ -15,7 +17,8 @@ const PlayoffsBracketAdmin = ({
     onUpdate,
     loading = false,
     teamOwnerNames = [],
-    playoffGames = []
+    playoffGames = [],
+    standingsRows = []
 }) => {
     const [releasing, setReleasing] = useState(false);
     const [savingMode, setSavingMode] = useState(null);
@@ -62,6 +65,12 @@ const PlayoffsBracketAdmin = ({
     const consolationGames = playoffGames.filter(game =>
         game.type === 'playoff_consolation_quarterfinals' && game.week === firstPostseasonWeek
     );
+
+    // From 2026 the seeds set the order and the bracket ignores saved slots,
+    // so there is nothing to assign: the panel shows the order instead.
+    const seededOrder = usesSeededPlayoffs(season?.year)
+        ? orderConsolationRound1(consolationGames, standingsRows)
+        : null;
 
     // State for slot assignments (matchup ID to slot mapping)
     // Initialize from database slots, or default to game order
@@ -381,11 +390,27 @@ const PlayoffsBracketAdmin = ({
                         {/* Week 15 - Round 1 Matchup Assignment */}
                         <div>
                             <h4 className="font-semibold mb-3">Week 15 - Round 1 (Matchup Assignment)</h4>
-                            <div className="text-sm text-muted-foreground mb-4">
-                                Assign which consolation matchups appear in each slot. Higher-seeded matchups should be in Slot 0.
-                            </div>
+                            {!seededOrder && (
+                                <div className="text-sm text-muted-foreground mb-4">
+                                    Assign which consolation matchups appear in each slot. Higher-seeded matchups should be in Slot 0.
+                                </div>
+                            )}
 
-                            {consolationGames.length === 0 ? (
+                            {seededOrder ? (
+                                <div className="space-y-2">
+                                    <p className="text-sm text-muted-foreground">
+                                        Set by the seeds: the best seeds play in Slot 0, the worst in Slot 3.
+                                    </p>
+                                    <ol className="grid gap-2">
+                                        {seededOrder.map((game, slot) => (
+                                            <li key={game.id} className="flex items-center gap-3 rounded-lg border p-3 text-sm">
+                                                <Badge variant="outline" className="bg-card">Slot {slot}</Badge>
+                                                <span>{formatMatchup(game)}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </div>
+                            ) : consolationGames.length === 0 ? (
                                 <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
                                     <p className="text-sm text-yellow-800">
                                         No consolation games found in database. Please create consolation matchups first.
@@ -473,16 +498,18 @@ const PlayoffsBracketAdmin = ({
                                 </div>
                             )}
 
-                            <div className="mt-4 flex justify-end">
-                                <Button
-                                    className="bg-blue-600 hover:bg-blue-700"
-                                    onClick={handleSaveAssignments}
-                                    disabled={!consolationGames.length}
-                                >
-                                    <Settings className="h-4 w-4 mr-2" />
-                                    Save Matchup Assignments
-                                </Button>
-                            </div>
+                            {!seededOrder && (
+                                <div className="mt-4 flex justify-end">
+                                    <Button
+                                        className="bg-blue-600 hover:bg-blue-700"
+                                        onClick={handleSaveAssignments}
+                                        disabled={!consolationGames.length}
+                                    >
+                                        <Settings className="h-4 w-4 mr-2" />
+                                        Save Matchup Assignments
+                                    </Button>
+                                </div>
+                            )}
                         </div>
 
                         {/* Week 16 - Round 2 (Ladder Logic) */}
