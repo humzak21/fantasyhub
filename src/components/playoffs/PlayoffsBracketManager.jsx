@@ -339,6 +339,7 @@ const PlayoffsBracketManager = ({
                             loading={dataLoading}
                             teamOwnerNames={teamOwnerNames}
                             playoffGames={playoffGames}
+                            seedByTeamId={seedByTeamId}
                             standingsRows={standingsRows}
                         />
                     </TabsContent>
