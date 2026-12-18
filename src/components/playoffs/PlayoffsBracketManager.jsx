@@ -13,6 +13,7 @@ import { useSearchParams } from 'react-router-dom';
 import PlayoffsBracket from './PlayoffsBracket';
 import PlayoffsBracketAdmin from './PlayoffsBracketAdmin';
 import PathToPlayoffs from './path/PathToPlayoffs';
+import { describeBracketWindow } from './bracketWindow.js';
 import { getSeasonConfig } from '../../../utils/seasonConfig.js';
 import { usesSeededPlayoffs } from '../../../utils/playoffSeeding.js';
 import { flattenStandings, lastScoredWeek } from '../../../utils/projectedBracket.js';
@@ -180,10 +181,10 @@ const PlayoffsBracketManager = ({
                         {bracketStatus?.canSubmit ? (
                             <Badge variant="default" className="flex items-center gap-1">
                                 <Clock className="h-3 w-3" aria-hidden="true" />
-                                {bracketStatus.timeRemaining || 'Submissions open'}
+                                {describeBracketWindow(bracketStatus)}
                             </Badge>
                         ) : (
-                            <Badge variant="secondary">Submissions closed</Badge>
+                            <Badge variant="secondary">{describeBracketWindow(bracketStatus)}</Badge>
                         )}
                         {released && <Badge variant="success">Results released</Badge>}
                     </>

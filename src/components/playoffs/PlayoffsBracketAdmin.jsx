@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
-import { Users, Trophy, Settings, Clock, CheckCircle2 } from 'lucide-react';
+import { Users, Trophy, Settings, Clock, CheckCircle2, EyeOff } from 'lucide-react';
+import { describeBracketWindow, BRACKET_MODES } from './bracketWindow.js';
 import { getMaskedTeamName } from '../../utils/displayNameUtils';
 import { getDb } from '../../../services/db/index.js';
 
@@ -17,6 +18,41 @@ const PlayoffsBracketAdmin = ({
     playoffGames = []
 }) => {
     const [releasing, setReleasing] = useState(false);
+    const [savingMode, setSavingMode] = useState(null);
+    const [modeError, setModeError] = useState(null);
+    const mode = bracketStatus?.mode ?? 'auto';
+
+    const handleSetMode = async (nextMode) => {
+        if (nextMode === mode) return;
+        setSavingMode(nextMode);
+        setModeError(null);
+        try {
+            await getDb().playoffs.setPlayoffSubmissionsOverride(
+                season.id,
+                nextMode === 'auto' ? null : nextMode
+            );
+            await onUpdate();
+        } catch (err) {
+            setModeError(err?.message || 'Could not change submissions');
+        } finally {
+            setSavingMode(null);
+        }
+    };
+
+    const handleHideResults = async () => {
+        if (!window.confirm('Hide results? Everyone\'s picks go back to private until you release them again.')) {
+            return;
+        }
+        setReleasing(true);
+        try {
+            await getDb().playoffs.releasePlayoffResults(season.id, false);
+            await onUpdate();
+        } catch (err) {
+            console.error('Failed to hide results:', err);
+        } finally {
+            setReleasing(false);
+        }
+    };
 
     // Consolation games of the first postseason week, for the initial slot
     // assignment. The week follows the season's regular-season length rather
@@ -190,40 +226,59 @@ const PlayoffsBracketAdmin = ({
                     )}
 
                     {bracketStatus?.resultsReleased && (
-                        <div className="flex justify-center">
-                            <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200 text-base px-4 py-2">
+                        <div className="flex flex-col items-center gap-3">
+                            <Badge variant="success" className="text-base px-4 py-2">
                                 <CheckCircle2 className="h-4 w-4 mr-2" />
                                 Results Have Been Released
                             </Badge>
+                            <Button variant="outline" size="sm" onClick={handleHideResults} disabled={releasing}>
+                                <EyeOff className="h-4 w-4 mr-2" />
+                                Hide results
+                            </Button>
                         </div>
                     )}
                 </CardContent>
             </Card>
 
-            {/* Deadline Info */}
+            {/* Submissions: automatic by default, forced open or closed by hand */}
             <Card>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Clock className="h-5 w-5" />
-                        Deadline Information
+                        Submissions
                     </CardTitle>
+                    <CardDescription>
+                        Automatic opens once week {bracketStatus?.opensAfterWeek ?? 14} is scored and closes
+                        at the deadline. Open or Closed overrides both until you set it back to Automatic.
+                    </CardDescription>
                 </CardHeader>
-                <CardContent>
-                    <div className="flex items-center gap-4">
+                <CardContent className="space-y-4">
+                    <div role="radiogroup" aria-label="Bracket submissions" className="inline-flex flex-wrap gap-2">
+                        {BRACKET_MODES.map(({ id, label }) => (
+                            <Button
+                                key={id}
+                                role="radio"
+                                aria-checked={mode === id}
+                                size="sm"
+                                variant={mode === id ? 'default' : 'outline'}
+                                disabled={savingMode !== null || loading}
+                                onClick={() => handleSetMode(id)}
+                            >
+                                {savingMode === id ? 'Saving…' : label}
+                            </Button>
+                        ))}
+                    </div>
+                    {modeError && <p className="text-sm text-destructive">{modeError}</p>}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                         <div>
-                            <div className="font-medium">Submission Deadline</div>
+                            <div className="font-medium">Deadline</div>
                             <div className="text-muted-foreground">
                                 {bracketStatus?.deadlineFormatted || 'Not set'}
                             </div>
                         </div>
-                        {bracketStatus?.canSubmit ? (
-                            <Badge variant="default">
-                                <Clock className="h-3 w-3 mr-1" />
-                                {bracketStatus.timeRemaining}
-                            </Badge>
-                        ) : (
-                            <Badge variant="secondary">Deadline Passed</Badge>
-                        )}
+                        <Badge variant={bracketStatus?.canSubmit ? 'default' : 'secondary'}>
+                            {describeBracketWindow(bracketStatus)}
+                        </Badge>
                     </div>
                 </CardContent>
             </Card>

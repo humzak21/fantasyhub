@@ -233,41 +233,55 @@ export async function getPlayoffStandings(ctx, seasonId) {
   }
 }
 
+/**
+ * How long is left before `deadline`, as the header badge says it.
+ */
+function describeTimeRemaining(deadline, now) {
+  const diff = deadline - now;
+  if (!(diff > 0)) return null;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+  if (days > 0) return `${days}d ${hours}h remaining`;
+  if (hours > 0) return `${hours}h ${minutes}m remaining`;
+  return `${minutes}m remaining`;
+}
+
+/**
+ * Whether the bracket takes picks, and why. The database decides
+ * (`playoff_bracket_state`): open once the last regular week is scored, closed
+ * at 8:15 PM on the Thursday of the first postseason week, unless an admin has
+ * forced it one way (`submissionsOverride`). The RPC and the write policies
+ * read the same function, so the page cannot disagree with what a submit does.
+ */
 export async function getPlayoffBracketStatus(ctx, seasonId) {
 
   try {
-    const config = await getPlayoffBracketConfig(ctx, seasonId);
+    const [config, stateResult] = await Promise.all([
+      getPlayoffBracketConfig(ctx, seasonId),
+      ctx.client.rpc('playoff_bracket_state', { p_season_id: seasonId })
+    ]);
     const now = new Date();
 
-    // The deadline belongs to playoff_config. With no row there is nothing
-    // to fall back to that would still be right next season, so treat the
-    // bracket as closed rather than inventing a date.
-    const deadline = config?.submissionDeadline
-      ? new Date(config.submissionDeadline)
-      : null;
+    // Before the migration is applied (a preview reads production) the
+    // function does not exist: fall back to the stored deadline alone.
+    const state = stateResult?.error ? null : stateResult?.data ?? null;
 
-    const isBeforeDeadline = deadline !== null && now < deadline;
+    const deadlineValue = state ? state.deadline : config?.submissionDeadline;
+    const deadline = deadlineValue ? new Date(deadlineValue) : null;
+    const canSubmit = state
+      ? Boolean(state.is_open)
+      : deadline !== null && now < deadline;
     const resultsReleased = config?.resultsReleased || false;
 
-    // Calculate time remaining
-    let timeRemaining = null;
-    if (isBeforeDeadline) {
-      const diff = deadline - now;
-      const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-      const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-
-      if (days > 0) {
-        timeRemaining = `${days}d ${hours}h remaining`;
-      } else if (hours > 0) {
-        timeRemaining = `${hours}h ${minutes}m remaining`;
-      } else {
-        timeRemaining = `${minutes}m remaining`;
-      }
-    }
-
     return {
-      canSubmit: isBeforeDeadline,
+      canSubmit,
+      // 'auto' | 'open' | 'closed'
+      mode: state?.override ?? config?.submissionsOverride ?? 'auto',
+      // awaiting_scores | open | deadline_passed | forced_open | forced_closed | no_deadline | no_season
+      reason: state?.reason ?? (canSubmit ? 'open' : 'deadline_passed'),
+      opensAfterWeek: state?.opens_after_week ?? null,
+      scoresIn: state ? Boolean(state.scores_in) : null,
       deadline: deadline ? deadline.toISOString() : null,
       deadlineFormatted: deadline
         ? deadline.toLocaleString('en-US', {
@@ -280,7 +294,8 @@ export async function getPlayoffBracketStatus(ctx, seasonId) {
           timeZoneName: 'short'
         })
         : null,
-      timeRemaining,
+      // A forced-open bracket past its deadline has no countdown to show.
+      timeRemaining: canSubmit && deadline ? describeTimeRemaining(deadline, now) : null,
       resultsReleased,
       bracketData: config?.bracketData || null
     };
@@ -294,14 +309,42 @@ export async function getPlayoffBracketStatus(ctx, seasonId) {
   }
 }
 
-export async function releasePlayoffResults(ctx, seasonId) {
+/**
+ * Force the bracket open or closed, or hand it back to the calendar.
+ * `override` is 'open', 'closed' or null (automatic). Admin only, by RLS.
+ */
+export async function setPlayoffSubmissionsOverride(ctx, seasonId, override) {
+  if (override !== null && override !== 'open' && override !== 'closed') {
+    throw new Error(`Unknown bracket override: ${override}`);
+  }
+
+  try {
+    const { data, error } = await ctx.client
+      .from('playoff_config')
+      .upsert({
+        season_id: seasonId,
+        submissions_override: override,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'season_id' })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    return formatFromDatabase(data);
+  } catch (error) {
+    throwDbError(error, 'Set playoff submissions override');
+  }
+}
+
+export async function releasePlayoffResults(ctx, seasonId, released = true) {
 
   try {
     const { data, error } = await ctx.client
       .from('playoffs_2025_config')
       .upsert({
         season_id: seasonId,
-        results_released: true,
+        results_released: released,
         updated_at: new Date().toISOString()
       }, { onConflict: 'season_id' })
       .select()
