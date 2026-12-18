@@ -16,6 +16,12 @@ import {
 import { isBracketSet, projectBracket } from '../../../utils/projectedBracket.js';
 import { toSeasonConfig } from '../../../utils/seasonConfig.js';
 import { TeamLink } from '../ui/team-link';
+import {
+    POINT_TOTAL_FIELD_ID,
+    parsePointTotal,
+    submitReadiness,
+    pendingButtonLabel
+} from './bracketSubmit.js';
 
 /**
  * A seed, next to the team it belongs to.
@@ -34,6 +40,47 @@ const SeedChip = ({ seed }) =>
 /**
  * Bracket matchup slot component
  */
+/**
+ * The tiebreaker: the championship game's combined points. Submitting needs it,
+ * so the submit button scrolls here and focuses it when it is all that's left.
+ * A text field with a decimal keypad rather than `type="number"`, which reports
+ * "124,34" (a comma-locale phone's decimal) as an empty value.
+ */
+const ChampionshipTotalField = ({ value, onChange, disabled, readOnly = false }) => (
+    <div className="flex flex-col gap-2 p-3 bg-card rounded-lg border shadow-sm min-w-[180px]">
+        <label
+            htmlFor={POINT_TOTAL_FIELD_ID}
+            className="text-xs font-semibold text-center text-muted-foreground"
+        >
+            Championship Combined Point Total
+        </label>
+        <input
+            id={POINT_TOTAL_FIELD_ID}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={value}
+            onChange={(e) => onChange?.(e.target.value)}
+            disabled={disabled && !readOnly}
+            readOnly={readOnly}
+            placeholder={readOnly ? 'None entered' : 'e.g. 124.34'}
+            className={cn(
+                'w-full scroll-mt-24 px-3 py-2 text-center text-base font-medium rounded-md border-2 transition-all sm:text-sm',
+                value ? 'border-primary bg-primary/10 text-foreground' : 'border-muted bg-transparent',
+                readOnly
+                    ? 'cursor-default'
+                    : disabled
+                    ? 'cursor-not-allowed bg-muted/20'
+                    : 'focus:outline-none focus:ring-2 focus:ring-ring',
+                'disabled:opacity-50'
+            )}
+        />
+        <div className="text-xs text-center text-muted-foreground">
+            3 bonus points for closest prediction
+        </div>
+    </div>
+);
+
 /**
  * A row of bracket columns. Below `sm` the rounds stack, one under another in
  * order, and every slot is the width of the card; from `sm` the columns sit
@@ -152,7 +199,7 @@ const BracketSlot = ({
             </button>
 
             {/* Result indicator */}
-            {showResult && selectedTeam && (
+            {showResult && selectedTeam && actualWinner && (
                 <div
                     className={`mt-1 flex items-center justify-center gap-1 text-xs font-medium ${
                         isCorrect ? 'text-success' : 'text-destructive'
@@ -231,6 +278,11 @@ const PlayoffsBracket = ({
     standingsRows = NO_ROWS,
     // The newest fully scored week, to date the projection.
     throughWeek = null,
+    // Somebody else's submitted bracket, drawn for the admin: the same
+    // bracket with `userPicks` filled in, no form around it, nothing to press,
+    // and every decided game marked right or wrong whether or not results
+    // have been released to the league.
+    readOnly = false,
 }) => {
     const [picks, setPicks] = useState({});
     const [hasChanges, setHasChanges] = useState(false);
@@ -303,6 +355,12 @@ const PlayoffsBracket = ({
         setShowConfirmation(false);
     }, []);
 
+    const handlePointTotalChange = (value) => {
+        setChampionshipPointTotal(value);
+        setHasChanges(true);
+        setError(null);
+    };
+
     // Handle submission
     const handleSubmit = async () => {
         const picksArray = Object.entries(picks).map(([matchupId, pick]) => {
@@ -313,7 +371,7 @@ const PlayoffsBracket = ({
             };
             // Add championship point total to the championship matchup
             if (matchupId === 'championship') {
-                pickData.championship_point_total = parseFloat(championshipPointTotal);
+                pickData.championship_point_total = parsePointTotal(championshipPointTotal);
             }
             return pickData;
         });
@@ -323,7 +381,8 @@ const PlayoffsBracket = ({
             return;
         }
 
-        if (!championshipPointTotal || isNaN(parseFloat(championshipPointTotal)) || parseFloat(championshipPointTotal) <= 0) {
+        const pointTotal = parsePointTotal(championshipPointTotal);
+        if (pointTotal == null) {
             setError('Please enter a valid championship point total');
             return;
         }
@@ -332,7 +391,7 @@ const PlayoffsBracket = ({
         setError(null);
 
         try {
-            await onSubmitPicks(picksArray, parseFloat(championshipPointTotal));
+            await onSubmitPicks(picksArray, pointTotal);
             setHasChanges(false);
             setHasSubmitted(true);
             setIsEditing(false);
@@ -453,7 +512,7 @@ const PlayoffsBracket = ({
     };
 
     const { playoffs, consolation } = organizeGames();
-    const showResult = bracketStatus?.resultsReleased;
+    const showResult = readOnly || bracketStatus?.resultsReleased;
 
     // ---------------------------------------------------------------------
     // 2026+ : one six-team bracket, seeded league-wide and re-seeded at the
@@ -485,7 +544,7 @@ const PlayoffsBracket = ({
 
     // Approval, not a session: `submit_playoff_picks` refuses an unapproved
     // account, so offering the form to one would only ever produce an error.
-    const canEdit = bracketStatus?.canSubmit && isApproved && !isProjected;
+    const canEdit = !readOnly && bracketStatus?.canSubmit && isApproved && !isProjected;
 
     const byeTeam1 = projection?.byes[1] ?? seededBracket.byes[1]?.team1 ?? null;
     const byeTeam2 = projection?.byes[2] ?? seededBracket.byes[2]?.team1 ?? null;
@@ -734,8 +793,18 @@ const PlayoffsBracket = ({
         4;  // Consolation R3 (con_r3_0 to con_r3_3)
 
     const picksCount = Object.keys(picks).length;
-    const hasChampionshipTotal = championshipPointTotal !== '' && !isNaN(parseFloat(championshipPointTotal)) && parseFloat(championshipPointTotal) > 0;
-    const allPicksMade = picksCount >= totalMatchups && hasChampionshipTotal;
+    const readiness = submitReadiness({ picksCount, totalMatchups, pointTotal: championshipPointTotal });
+    const allPicksMade = readiness.ready;
+    // Every matchup is picked and only the tiebreaker is missing: the button
+    // takes the member to the field rather than sitting disabled.
+    const onlyTotalMissing = readiness.picksLeft === 0 && readiness.needsTotal;
+
+    const goToPointTotal = () => {
+        const field = document.getElementById(POINT_TOTAL_FIELD_ID);
+        if (!field) return;
+        field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        field.focus({ preventScroll: true });
+    };
 
     // The consolation games are the same two slots in both formats; only who
     // reaches them differs. One JSX block, two sets of participants.
@@ -771,120 +840,145 @@ const PlayoffsBracket = ({
         return null;
     };
 
-    return (
-        <div className="space-y-6">
-            {/* Status Bar */}
-            <Card>
-                <CardContent className="p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex items-center gap-2">
-                                {isProjected ? (
-                                    <Telescope className="h-4 w-4 text-primary" aria-hidden="true" />
-                                ) : (
-                                    <Target className="h-4 w-4 text-primary" aria-hidden="true" />
-                                )}
-                                <span className="font-medium">
-                                    {isProjected
-                                        ? 'Projected bracket'
-                                        : hasSubmitted && !isEditing ? 'Your Picks Submitted' : 'Make Your Picks'}
-                                </span>
-                            </div>
+    const isFormOpen = canEdit && !(hasSubmitted && !isEditing);
 
-                            {hasSubmitted && !isEditing && (
-                                <Badge variant="info">
-                                    <CheckCircle2 className="h-3 w-3 mr-1" />
-                                    Submitted
-                                </Badge>
-                            )}
+    /**
+     * The count, the tiebreaker reminder and the buttons. Drawn twice, above
+     * the bracket and below the consolation ladder, because on a phone the
+     * bracket is a long stack and the last pick is a long way from the top.
+     */
+    const renderSubmitArea = () => (
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+            <div className="min-w-0">
+                <div className="text-sm font-medium">Ready to submit?</div>
+                <div className="text-sm text-muted-foreground tabular">
+                    {picksCount}/{totalMatchups} matchups selected
+                    {' · '}
+                    <span className={readiness.picksLeft > 0 ? 'text-warning' : undefined}>
+                        {readiness.picksLeft} remaining
+                    </span>
+                </div>
+                {isFormOpen && readiness.needsTotal && (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-warning">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Don&apos;t forget the tiebreaker: the championship combined point total.</span>
+                        <button
+                            type="button"
+                            onClick={goToPointTotal}
+                            className="font-medium underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                        >
+                            Enter it
+                        </button>
+                    </div>
+                )}
+            </div>
 
-                            {isEditing && hasChanges && (
-                                <Badge variant="warning">
-                                    Changes Made
-                                </Badge>
-                            )}
-                        </div>
-
-                        {isProjected ? (
-                            <p className="text-sm text-muted-foreground">
-                                Picks open once the bracket is set after the regular season.
-                            </p>
-                        ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                            <div className="min-w-0">
-                                <div className="text-sm font-medium">Ready to submit?</div>
-                                <div className="text-sm text-muted-foreground">
-                                    {picksCount}/{totalMatchups} matchups selected
-                                    {!allPicksMade && (
-                                        <span className="ml-1 text-warning">
-                                            ({totalMatchups - picksCount} remaining)
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-
-                            {!isApproved ? (
-                                <p className="text-sm text-muted-foreground">
-                                    {awaitingApproval
-                                        ? 'Your account is awaiting approval before you can submit picks.'
-                                        : 'Sign in to submit picks.'}
-                                </p>
-                            ) : canEdit ? (
-                                hasSubmitted && !isEditing ? (
-                                    <>
-                                        <Button onClick={handleStartEdit} variant="outline">
-                                            <Edit3 className="h-4 w-4 mr-2" />
-                                            Edit Picks
-                                        </Button>
-                                    </>
-                                ) : (
-                                    <>
-                                        {isEditing && (
-                                            <Button onClick={handleCancelEdit} variant="outline">
-                                                <X className="h-4 w-4 mr-2" />
-                                                Cancel
-                                            </Button>
-                                        )}
-                                        <Button
-                                            onClick={handleSubmit}
-                                            disabled={submitting || !allPicksMade}
-                                            className="bg-orange-500 hover:bg-orange-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                                        >
-                                            {submitting ? (
-                                                <>
-                                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
-                                                    Submitting...
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Save className="h-4 w-4 mr-2" />
-                                                    {allPicksMade ? 'Submit Picks' : `Select ${totalMatchups - picksCount} More`}
-                                                </>
-                                            )}
-                                        </Button>
-                                    </>
-                                )
-                            ) : (
-                                <Badge variant="secondary">Submissions Closed</Badge>
-                            )}
-                        </div>
+            {!isApproved ? (
+                <p className="text-sm text-muted-foreground">
+                    {awaitingApproval
+                        ? 'Your account is awaiting approval before you can submit picks.'
+                        : 'Sign in to submit picks.'}
+                </p>
+            ) : canEdit ? (
+                hasSubmitted && !isEditing ? (
+                    <Button onClick={handleStartEdit} variant="outline">
+                        <Edit3 className="h-4 w-4 mr-2" />
+                        Edit Picks
+                    </Button>
+                ) : (
+                    <>
+                        {isEditing && (
+                            <Button onClick={handleCancelEdit} variant="outline">
+                                <X className="h-4 w-4 mr-2" />
+                                Cancel
+                            </Button>
                         )}
-                    </div>
-                </CardContent>
-            </Card>
+                        <Button
+                            onClick={onlyTotalMissing ? goToPointTotal : handleSubmit}
+                            disabled={submitting || !(allPicksMade || onlyTotalMissing)}
+                            className="bg-orange-500 hover:bg-orange-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {submitting ? (
+                                <>
+                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
+                                    Submitting...
+                                </>
+                            ) : (
+                                <>
+                                    <Save className="h-4 w-4 mr-2" />
+                                    {allPicksMade ? 'Submit Picks' : pendingButtonLabel(readiness)}
+                                </>
+                            )}
+                        </Button>
+                    </>
+                )
+            ) : (
+                <Badge variant="secondary">Submissions Closed</Badge>
+            )}
+        </div>
+    );
 
-            {/* Description/Info Blurb */}
-            <Card>
-                <CardContent className="p-4">
-                    <div className="text-sm text-muted-foreground space-y-2">
-                        <p>
-                            This is a March Madness style bracket challenge. Select all matchups to submit your picks. Each correct pick receives 1 point, and the championship combined point total prediction receives 3 bonus points for the closest prediction.
-                            Highest bracket point total wins $20 FAAB for next year!
+    return (
+        <div className={cn('space-y-6', readOnly && '[&_[role=radio]]:cursor-default')}>
+            {!readOnly && (
+            <>
+                {/* Status Bar */}
+                <Card>
+                    <CardContent className="p-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-2">
+                                    {isProjected ? (
+                                        <Telescope className="h-4 w-4 text-primary" aria-hidden="true" />
+                                    ) : (
+                                        <Target className="h-4 w-4 text-primary" aria-hidden="true" />
+                                    )}
+                                    <span className="font-medium">
+                                        {isProjected
+                                            ? 'Projected bracket'
+                                            : hasSubmitted && !isEditing ? 'Your Picks Submitted' : 'Make Your Picks'}
+                                    </span>
+                                </div>
 
-                        </p>
-                    </div>
-                </CardContent>
-            </Card>
+                                {hasSubmitted && !isEditing && (
+                                    <Badge variant="info">
+                                        <CheckCircle2 className="h-3 w-3 mr-1" />
+                                        Submitted
+                                    </Badge>
+                                )}
+
+                                {isEditing && hasChanges && (
+                                    <Badge variant="warning">
+                                        Changes Made
+                                    </Badge>
+                                )}
+                            </div>
+
+                            {isProjected ? (
+                                <p className="text-sm text-muted-foreground">
+                                    Picks open once the bracket is set after the regular season.
+                                </p>
+                            ) : (
+                            renderSubmitArea()
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* Description/Info Blurb */}
+                <Card>
+                    <CardContent className="p-4">
+                        <div className="text-sm text-muted-foreground space-y-2">
+                            <p>
+                                This is a March Madness style bracket challenge. Select all matchups to submit your picks. Each correct pick receives 1 point, and the championship combined point total prediction receives 3 bonus points for the closest prediction.
+                                Highest bracket point total wins $20 FAAB for next year!
+
+                            </p>
+                        </div>
+                    </CardContent>
+                </Card>
+            </>
+            )}
 
             {/* Confirmation */}
             {showConfirmation && (
@@ -1087,33 +1181,12 @@ const PlayoffsBracket = ({
                                   />
 
                                   {!isProjected && (
-                                  <div className="flex flex-col gap-2 p-3 bg-card rounded-lg border shadow-sm min-w-[180px]">
-                                      <div className="text-xs font-semibold text-center text-muted-foreground">
-                                          Championship Combined Point Total
-                                      </div>
-                                      <input
-                                          type="number"
-                                          min="0"
-                                          step="0.01"
-                                          value={championshipPointTotal}
-                                          onChange={(e) => {
-                                              setChampionshipPointTotal(e.target.value);
-                                              setHasChanges(true);
-                                              setError(null);
-                                          }}
-                                          disabled={!canEdit || (hasSubmitted && !isEditing)}
-                                          placeholder="Enter total points (e.g., 124.34)"
-                                          className={`
-                                              w-full px-3 py-2 text-center font-medium rounded-md border-2 transition-all
-                                              ${championshipPointTotal ? 'border-primary bg-primary/10 text-foreground' : 'border-muted'}
-                                              ${!canEdit || (hasSubmitted && !isEditing) ? 'cursor-not-allowed bg-muted/20' : 'focus:outline-none focus:ring-2 focus:ring-ring'}
-                                              disabled:opacity-50
-                                          `}
-                                      />
-                                      <div className="text-xs text-center text-muted-foreground">
-                                          3 bonus points for closest prediction
-                                      </div>
-                                  </div>
+                                  <ChampionshipTotalField
+                                      value={championshipPointTotal}
+                                      onChange={handlePointTotalChange}
+                                      disabled={!canEdit || (hasSubmitted && !isEditing)}
+                                      readOnly={readOnly}
+                                  />
                                   )}
                               </div>
                             </div>
@@ -1197,33 +1270,12 @@ const PlayoffsBracket = ({
                                 />
 
                                 {/* Championship Point Total Prediction */}
-                                <div className="flex flex-col gap-2 p-3 bg-card rounded-lg border shadow-sm min-w-[180px]">
-                                    <div className="text-xs font-semibold text-center text-muted-foreground">
-                                        Championship Combined Point Total
-                                    </div>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        value={championshipPointTotal}
-                                        onChange={(e) => {
-                                            setChampionshipPointTotal(e.target.value);
-                                            setHasChanges(true);
-                                            setError(null);
-                                        }}
-                                        disabled={!canEdit || (hasSubmitted && !isEditing)}
-                                        placeholder="Enter total points (e.g., 124.34)"
-                                        className={`
-                                            w-full px-3 py-2 text-center font-medium rounded-md border-2 transition-all
-                                            ${championshipPointTotal ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-muted'}
-                                            ${!canEdit || (hasSubmitted && !isEditing) ? 'cursor-not-allowed bg-muted/20' : 'focus:outline-none focus:ring-2 focus:ring-blue-500'}
-                                            disabled:opacity-50
-                                        `}
-                                    />
-                                    <div className="text-xs text-center text-muted-foreground">
-                                        3 bonus points for closest prediction
-                                    </div>
-                                </div>
+                                <ChampionshipTotalField
+                                      value={championshipPointTotal}
+                                      onChange={handlePointTotalChange}
+                                      disabled={!canEdit || (hasSubmitted && !isEditing)}
+                                      readOnly={readOnly}
+                                  />
                             </div>
 
                             {/* Week 16 - Semifinal */}
@@ -1497,6 +1549,28 @@ const PlayoffsBracket = ({
                     </ScrollHint>
                 </CardContent>
             </Card>
+
+            {/* The same submit area again, where the last pick is made. A
+                result of the submit (saved, or an error) is said here too. */}
+            {!readOnly && !isProjected && (
+                <Card>
+                    <CardContent className="space-y-3 p-4">
+                        {showConfirmation && (
+                            <p className="flex items-center gap-2 text-sm text-success">
+                                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                                Your bracket picks have been saved.
+                            </p>
+                        )}
+                        {error && (
+                            <p className="flex items-center gap-2 text-sm text-destructive">
+                                <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                                {error}
+                            </p>
+                        )}
+                        {renderSubmitArea()}
+                    </CardContent>
+                </Card>
+            )}
 
             {/* Instructions */}
             {canEdit && (

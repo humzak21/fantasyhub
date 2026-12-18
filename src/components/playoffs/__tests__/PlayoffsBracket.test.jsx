@@ -132,7 +132,8 @@ describe('PlayoffsBracket, 2025 and earlier', () => {
     render(
       <PlayoffsBracket {...baseProps} season={season(2025)} playoffGames={legacyGames} />
     );
-    expect(screen.getByText(/0\/20 matchups selected/)).toBeInTheDocument();
+    // Above the bracket and again below it.
+    expect(screen.getAllByText(/0\/20 matchups selected/)).toHaveLength(2);
   });
 
   it('records a round-one pick against the division matchup id it always used', async () => {
@@ -148,7 +149,8 @@ describe('PlayoffsBracket, 2025 and earlier', () => {
     );
 
     await user.click(within(slotWith('Charlie')).getByText('Charlie'));
-    expect(screen.getByText(/1\/20 matchups selected/)).toBeInTheDocument();
+    // Above the bracket and again below it.
+    expect(screen.getAllByText(/1\/20 matchups selected/)).toHaveLength(2);
   });
 });
 
@@ -222,14 +224,16 @@ describe('PlayoffsBracket, 2026 and later', () => {
     await user.click(within(slotWith('Charlie')).getByText('Foxtrot')); // 6 wins
     await user.click(within(slotWith('Delta')).getByText('Delta')); // 4 wins
     await user.click(within(slotWith('Alpha')).getByText('Foxtrot')); // seed 6 into the final
-    expect(screen.getByText(/3\/20 matchups selected/)).toBeInTheDocument();
+    // Above the bracket and again below it.
+    expect(screen.getAllByText(/3\/20 matchups selected/)).toHaveLength(2);
 
     // Now seed 3 survives instead of seed 6: seed 1 draws the 4, and the pick
     // for Foxtrot is no longer in any semifinal.
     await user.click(within(slotWith('Charlie')).getByText('Charlie'));
 
     expect(screen.getByText(/Semifinal 1.*cleared/i)).toBeInTheDocument();
-    expect(screen.getByText(/2\/20 matchups selected/)).toBeInTheDocument();
+    // Above the bracket and again below it.
+    expect(screen.getAllByText(/2\/20 matchups selected/)).toHaveLength(2);
   });
 
   it('renders TBD slots rather than a projected bracket before the games exist', () => {
@@ -239,7 +243,8 @@ describe('PlayoffsBracket, 2026 and later', () => {
     for (const group of screen.getAllByRole('radiogroup')) {
       expect(group.textContent).toContain('TBD');
     }
-    expect(screen.getByText(/0\/20 matchups selected/)).toBeInTheDocument();
+    // Above the bracket and again below it.
+    expect(screen.getAllByText(/0\/20 matchups selected/)).toHaveLength(2);
   });
 });
 
@@ -298,5 +303,80 @@ describe('a projected bracket', () => {
 
     await screen.findAllByRole('radio');
     expect(screen.queryByText('Projected bracket')).not.toBeInTheDocument();
+  });
+});
+
+describe('submitting a full bracket', () => {
+  // Twenty stored picks and no tiebreaker: the state members reported as
+  // "20/20 selected, 0 remaining" beside a disabled "Select 0 More".
+  const slots = [
+    'r1_3v6', 'r1_4v5', 'semi_1', 'semi_2', 'championship', 'third_place',
+    'fifth_place_wk16', 'fifth_place_wk17',
+    ...[0, 1, 2, 3].flatMap((i) => [`con_r1_${i}`, `con_r2_${i}`, `con_r3_${i}`])
+  ];
+  const userPicks = slots.map((matchupId) => ({
+    matchupId,
+    predictedWinnerTeamId: 's1',
+    predictedWinner: T.s1,
+    gameId: null
+  }));
+
+  const renderEditing = async (onSubmitPicks = vi.fn()) => {
+    const user = userEvent.setup();
+    render(
+      <PlayoffsBracket
+        {...baseProps}
+        season={season(2026)}
+        playoffGames={seededGames}
+        seedByTeamId={seedByTeamId}
+        userPicks={userPicks}
+        onSubmitPicks={onSubmitPicks}
+      />
+    );
+    await user.click(screen.getAllByRole('button', { name: /Edit Picks/ })[0]);
+    return { user, onSubmitPicks };
+  };
+
+  it('reminds the member of the tiebreaker, above the bracket and below it', async () => {
+    await renderEditing();
+    expect(screen.getAllByText(/20\/20 matchups selected/)).toHaveLength(2);
+    expect(screen.getAllByText('0 remaining')).toHaveLength(2);
+    expect(screen.getAllByText(/Don.t forget the tiebreaker/)).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /Add Point Total/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Select 0 More/ })).not.toBeInTheDocument();
+  });
+
+  it('takes the member to the point total from either bar', async () => {
+    const { user } = await renderEditing();
+    const field = screen.getByLabelText('Championship Combined Point Total');
+    field.scrollIntoView = vi.fn();
+
+    const [, bottom] = screen.getAllByRole('button', { name: /Add Point Total/ });
+    await user.click(bottom);
+    expect(field.scrollIntoView).toHaveBeenCalled();
+    expect(field).toHaveFocus();
+
+    field.blur();
+    await user.click(screen.getAllByRole('button', { name: 'Enter it' })[0]);
+    expect(field).toHaveFocus();
+  });
+
+  it('drops the reminder once the point total is in', async () => {
+    const { user } = await renderEditing();
+    await user.type(screen.getByLabelText('Championship Combined Point Total'), '210');
+    expect(screen.queryByText(/Don.t forget the tiebreaker/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Submit Picks/ })).toHaveLength(2);
+  });
+
+  it('accepts a comma as the decimal mark and submits', async () => {
+    const { user, onSubmitPicks } = await renderEditing();
+    await user.type(screen.getByLabelText('Championship Combined Point Total'), '124,34');
+    // The bottom bar, where a phone user finishes.
+    await user.click(screen.getAllByRole('button', { name: /Submit Picks/ })[1]);
+
+    expect(onSubmitPicks).toHaveBeenCalledTimes(1);
+    const [picks, total] = onSubmitPicks.mock.calls[0];
+    expect(total).toBe(124.34);
+    expect(picks.find((p) => p.matchup_id === 'championship').championship_point_total).toBe(124.34);
   });
 });
