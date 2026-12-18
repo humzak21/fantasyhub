@@ -1509,6 +1509,29 @@ until real rows existed; the league asked for the projection instead.
   `showsHomeBracket`: every game of that week scored, or any postseason row. A
   part-scored week does not count. Pre-2026 seasons project nothing.
 
+**The bracket challenge opens and closes itself**
+(`20261217120000_playoff_bracket_window.sql`). `public.playoff_bracket_state(season_id)`
+is the one rule, and `submit_playoff_picks`, both `playoff_picks` write policies and
+`getPlayoffBracketStatus` all read it:
+
+- **Opens** once every `regular` game of week `regular_season_weeks` (14) has a
+  result. Derived on read: no cron, no stored "opened" flag.
+- **Closes** at 8:15 PM, `seasons.timezone`, on the Thursday of the first postseason
+  week (`playoff_bracket_deadline`: `start_date + 7 * regular_season_weeks + 2`). Not
+  the pick'ems kickoff rule; the league named a time.
+- **`playoff_config.submissions_override`** is `open`, `closed` or null (automatic),
+  set from Playoffs → Admin → Submissions. A forced open ignores the deadline, so set
+  it back to Automatic afterwards.
+- **`submission_deadline` is an explicit deadline when set**, nullable with no default.
+  It used to default to 2025's deadline, so any row created by another write (Release
+  results upserts one) was closed on arrival: 2026's was, on its deadline day.
+- **No config row is automatic**, not closed (the page) or open forever (the old RPC).
+- The policies have no `TO` clause, so the three functions are executable by `anon`.
+- `submit_playoff_picks`'s ON CONFLICT is `(season_id, user_id, matchup_id)`. It was
+  `(user_id, matchup_id)`, which matched no index, and every submission raised 42P10
+  until 2026-12-17. `supabase/tests/database/playoff_bracket_window.test.sql` submits
+  twice for that reason.
+
 **The Schedule tab draws the postseason as the bracket**
 (`schedule/PlayoffSchedule.jsx`), for a postseason week in the week view and in
 place of the playoff weeks in the full season. It has no opinion of its own

@@ -1735,7 +1735,8 @@ export type Database = {
           id: string
           results_released: boolean | null
           season_id: string
-          submission_deadline: string
+          submission_deadline: string | null
+          submissions_override: string | null
           updated_at: string | null
         }
         Insert: {
@@ -1744,7 +1745,8 @@ export type Database = {
           id?: string
           results_released?: boolean | null
           season_id: string
-          submission_deadline?: string
+          submission_deadline?: string | null
+          submissions_override?: string | null
           updated_at?: string | null
         }
         Update: {
@@ -1753,7 +1755,8 @@ export type Database = {
           id?: string
           results_released?: boolean | null
           season_id?: string
-          submission_deadline?: string
+          submission_deadline?: string | null
+          submissions_override?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -3756,6 +3759,7 @@ export type Database = {
           results_released: boolean | null
           season_id: string | null
           submission_deadline: string | null
+          submissions_override: string | null
           updated_at: string | null
         }
         Insert: {
@@ -3765,6 +3769,7 @@ export type Database = {
           results_released?: boolean | null
           season_id?: string | null
           submission_deadline?: string | null
+          submissions_override?: string | null
           updated_at?: string | null
         }
         Update: {
@@ -3774,6 +3779,7 @@ export type Database = {
           results_released?: boolean | null
           season_id?: string | null
           submission_deadline?: string | null
+          submissions_override?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -4481,6 +4487,9 @@ export type Database = {
         }[]
       }
       mark_takes_seen: { Args: { p_last_seen_at: string }; Returns: string }
+      playoff_bracket_deadline: { Args: { p_season_id: string }; Returns: string }
+      playoff_bracket_is_open: { Args: { p_season_id: string }; Returns: boolean }
+      playoff_bracket_state: { Args: { p_season_id: string }; Returns: Json }
       refresh_season_stats: { Args: { season_id: string }; Returns: undefined }
       refresh_team_stats: { Args: { team_id: string }; Returns: undefined }
       save_enhanced_power_rankings_snapshot: {
