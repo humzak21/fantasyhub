@@ -13,7 +13,7 @@ import {
     reseedSemis,
     usesSeededPlayoffs
 } from '../../../utils/playoffSeeding.js';
-import { isBracketSet, projectBracket } from '../../../utils/projectedBracket.js';
+import { isBracketSet, orderConsolationRound1, projectBracket } from '../../../utils/projectedBracket.js';
 import { toSeasonConfig } from '../../../utils/seasonConfig.js';
 import { TeamLink } from '../ui/team-link';
 import {
@@ -550,7 +550,15 @@ const PlayoffsBracket = ({
     const byeTeam2 = projection?.byes[2] ?? seededBracket.byes[2]?.team1 ?? null;
     const r1TopGame = projection?.r1['3v6'] ?? seededBracket.r1['3v6'];
     const r1LowerGame = projection?.r1['4v5'] ?? seededBracket.r1['4v5'];
-    const consolationR1 = projection?.consolation ?? consolation.winnersR1;
+    // From 2026 the seeds order the first consolation round (7v8 on top),
+    // whatever slots an admin saved. Earlier seasons keep their saved slots.
+    const seededConsolationR1 = seededSeason
+        ? orderConsolationRound1(consolation.winnersR1, standingsRows)
+        : null;
+    const consolationR1Game = (i) => seededConsolationR1
+        ? seededConsolationR1[i]
+        : consolation.winnersR1.find(g => g.slot === i) || consolation.winnersR1[i];
+    const consolationR1 = projection?.consolation ?? seededConsolationR1 ?? consolation.winnersR1;
 
     const loserOfGame = (game, winner) => {
         if (!game || !winner) return null;
@@ -732,14 +740,11 @@ const PlayoffsBracket = ({
     // Winners move UP (to lower slot numbers), Losers move DOWN (to higher slot numbers)
 
     // Round 1 (Week 15) - 4 games → 4 winners, 4 losers
-    // Use slot to identify position, not array index
-    const conR1Winners = [0, 1, 2, 3].map(i => {
-        const game = consolation.winnersR1.find(g => g.slot === i) || consolation.winnersR1[i];
-        return picks[`con_r1_${i}`]?.predictedWinner;
-    });
+    // Position is the slot (the seed order from 2026), not array index
+    const conR1Winners = [0, 1, 2, 3].map(i => picks[`con_r1_${i}`]?.predictedWinner);
 
     const conR1Losers = [0, 1, 2, 3].map(i => {
-        const game = consolation.winnersR1.find(g => g.slot === i) || consolation.winnersR1[i];
+        const game = consolationR1Game(i);
         const winner = conR1Winners[i];
         if (!winner || !game) return null;
         return game.team1?.id === winner.id ? game.team2 : game.team1;
