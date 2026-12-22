@@ -20,6 +20,7 @@ const ROUTES = [
   '/takes',
   '/playoffs',
   '/awards',
+  '/mockdraft',
   '/settings',
   '/alerts',
   // A player nobody has: the page's not-found state over the tab (its error
