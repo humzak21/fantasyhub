@@ -6,6 +6,7 @@ import {
   flattenStandings,
   isBracketSet,
   lastScoredWeek,
+  orderConsolationRound1,
   projectBracket,
   resolveUpperBracket,
   seedOrder,
@@ -274,5 +275,28 @@ describe('boxScoreGame', () => {
     const stand = boxScoreGame({ id: 'bye-1', bye: true, sides: [{ team: team('t1') }] }, 15);
 
     expect(stand).toMatchObject({ type: 'bye', opponentLabel: 'First-round bye' });
+  });
+});
+
+describe('orderConsolationRound1', () => {
+  const con = (id, a, b, slot) => ({ ...game(id, 'playoff_consolation_quarterfinals', 15, `t${a}`, `t${b}`), slot });
+
+  it('orders the games by their best seed, not their saved slot', () => {
+    const games = [con('g13', 13, 14, 0), con('g9', 10, 9, 1), con('g11', 11, 12, 2), con('g7', 7, 8, 3)];
+    expect(orderConsolationRound1(games, LEAGUE).map((g) => g.id)).toEqual(['g7', 'g9', 'g11', 'g13']);
+  });
+
+  it('reads the team off a nested team as well as an id column', () => {
+    const games = [
+      { id: 'b', team1: { id: 't13' }, team2: { id: 't14' } },
+      { id: 'a', team1: { id: 't7' }, team2: { id: 't8' } }
+    ];
+    expect(orderConsolationRound1(games, LEAGUE).map((g) => g.id)).toEqual(['a', 'b']);
+  });
+
+  it('declines to order when a team has no seed, so the slots stand', () => {
+    expect(orderConsolationRound1([con('g', 7, 99, 0)], LEAGUE)).toBeNull();
+    expect(orderConsolationRound1([con('g', 7, 8, 0)], [])).toBeNull();
+    expect(orderConsolationRound1([], LEAGUE)).toBeNull();
   });
 });

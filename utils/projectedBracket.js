@@ -107,6 +107,34 @@ export function seedOrder(rows) {
 }
 
 /**
+ * The first consolation round in seed order: the game holding the best seed
+ * first, so 7v8 is slot 0 and 13v14 slot 3. From 2026 the seeds decide this,
+ * not `games.slot`, which only an admin writes: in 2026 a saved slot order put
+ * 13v14 at the top of the bracket and 7v8 at the bottom.
+ *
+ * Null when any team in these games has no seed (the standings failed to
+ * load, say), so the caller falls back to the stored slots rather than
+ * ordering on a guess.
+ *
+ * @param {Array<Object>} games - the round's consolation games
+ * @param {Array<Object>} rows - standings rows (`seedOrder`'s input)
+ * @returns {Array<Object> | null}
+ */
+export function orderConsolationRound1(games, rows) {
+  if (!games?.length) return null;
+  const seedById = new Map(seedOrder(rows).map(({ team, seed }) => [String(teamIdOf(team)), seed]));
+  const seedIn = (game, slot) => {
+    const id = teamIdInGame(game, slot);
+    return id == null ? undefined : seedById.get(String(id));
+  };
+  const keyed = games.map((game) => ({ game, seeds: [seedIn(game, 'team1'), seedIn(game, 'team2')] }));
+  if (keyed.some(({ seeds }) => seeds.some((seed) => seed == null))) return null;
+  return keyed
+    .sort((a, b) => Math.min(...a.seeds) - Math.min(...b.seeds))
+    .map(({ game }) => game);
+}
+
+/**
  * The bracket the standings would draw today, in the same `{ team1, team2 }`
  * shape as a game row. Null until all six berths have a team.
  *
